@@ -1,0 +1,148 @@
+@import "tailwindcss" source(none);
+@source "../src";
+@import "tw-animate-css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * Design system definition.
+ *
+ * The @theme inline block maps CSS custom properties to Tailwind utility
+ * classes (e.g. --color-primary -> bg-primary, text-primary).
+ *
+ * The :root and .dark blocks define the actual color values using oklch.
+ * All colors MUST use oklch format.
+ *
+ * To add a new semantic color:
+ * 1. Add the variable to :root (light value) and .dark (dark value)
+ * 2. Register it in @theme inline as --color-<name>: var(--<name>)
+ */
+
+@theme inline {
+  --radius-sm: calc(var(--radius) - 4px);
+  --radius-md: calc(var(--radius) - 2px);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) + 4px);
+  --radius-2xl: calc(var(--radius) + 8px);
+  --radius-3xl: calc(var(--radius) + 12px);
+  --radius-4xl: calc(var(--radius) + 16px);
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-ring-offset-background: var(--background);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-brand-orange: var(--brand-orange);
+}
+
+:root {
+  /* Paleta Vila Nova — verdes da marca (Vila Nova / Puripalma) + laranja Vila Nova */
+  --radius: 0.875rem;
+  --background: oklch(0.971 0.009 134.9); /* #F3F7F1 */
+  --foreground: oklch(0.225 0.031 153.3); /* #102015 */
+  --card: oklch(1 0 0);
+  --card-foreground: oklch(0.225 0.031 153.3);
+  --popover: oklch(1 0 0);
+  --popover-foreground: oklch(0.225 0.031 153.3);
+  --primary: oklch(0.523 0.135 144.2); /* #2E7D32 verde ação */
+  --primary-foreground: oklch(1 0 0);
+  --secondary: oklch(0.943 0.019 133.1); /* #E7EFE2 */
+  --secondary-foreground: oklch(0.375 0.081 152.4); /* #174D2B */
+  --muted: oklch(0.943 0.019 133.1);
+  --muted-foreground: oklch(0.498 0.031 151.8); /* #56685A */
+  --accent: oklch(0.918 0.027 133); /* #DDE8D6 sálvia */
+  --accent-foreground: oklch(0.375 0.081 152.4);
+  --destructive: oklch(0.543 0.174 29.7); /* #C0392B */
+  --destructive-foreground: oklch(1 0 0);
+  --border: oklch(0.896 0.027 135); /* #D5E1CF */
+  --input: oklch(0.896 0.027 135);
+  --ring: oklch(0.603 0.146 136); /* #569432 verde-folha */
+  --brand-orange: oklch(0.629 0.2 38); /* #E74D0F laranja Vila Nova */
+  --chart-1: oklch(0.523 0.135 144.2); /* #2E7D32 */
+  --chart-2: oklch(0.629 0.2 38); /* #E74D0F */
+  --chart-3: oklch(0.745 0.162 128.6); /* #8DBF43 */
+  --chart-4: oklch(0.442 0.086 143); /* #345F32 */
+  --chart-5: oklch(0.787 0.147 73); /* #F2A93B */
+  --sidebar: oklch(0.375 0.081 152.4); /* #174D2B */
+  --sidebar-foreground: oklch(0.96 0.015 132.5);
+  --sidebar-primary: oklch(0.629 0.2 38); /* item ativo em laranja */
+  --sidebar-primary-foreground: oklch(1 0 0);
+  --sidebar-accent: oklch(0.438 0.089 153.5); /* #22603A */
+  --sidebar-accent-foreground: oklch(1 0 0);
+  --sidebar-border: oklch(0.471 0.095 152.3);
+  --sidebar-ring: oklch(0.603 0.146 136);
+}
+
+.dark {
+  --background: oklch(0.203 0.023 154.6);
+  --foreground: oklch(0.947 0.015 136.1);
+  --card: oklch(0.25 0.03 153.7);
+  --card-foreground: oklch(0.947 0.015 136.1);
+  --popover: oklch(0.25 0.03 153.7);
+  --popover-foreground: oklch(0.947 0.015 136.1);
+  --primary: oklch(0.691 0.151 135.7);
+  --primary-foreground: oklch(0.203 0.023 154.6);
+  --secondary: oklch(0.299 0.035 155.2);
+  --secondary-foreground: oklch(0.947 0.015 136.1);
+  --muted: oklch(0.299 0.035 155.2);
+  --muted-foreground: oklch(0.738 0.032 148.3);
+  --accent: oklch(0.299 0.035 155.2);
+  --accent-foreground: oklch(0.947 0.015 136.1);
+  --destructive: oklch(0.704 0.191 22.216);
+  --destructive-foreground: oklch(0.984 0.003 247.858);
+  --border: oklch(0.345 0.037 153.1);
+  --input: oklch(0.345 0.037 153.1);
+  --ring: oklch(0.691 0.151 135.7);
+  --brand-orange: oklch(0.7 0.18 40);
+  --chart-1: oklch(0.691 0.151 135.7);
+  --chart-2: oklch(0.7 0.18 40);
+  --chart-3: oklch(0.745 0.162 128.6);
+  --chart-4: oklch(0.6 0.1 143);
+  --chart-5: oklch(0.787 0.147 73);
+  --sidebar: oklch(0.187 0.02 159.8);
+  --sidebar-foreground: oklch(0.947 0.015 136.1);
+  --sidebar-primary: oklch(0.7 0.18 40);
+  --sidebar-primary-foreground: oklch(1 0 0);
+  --sidebar-accent: oklch(0.299 0.035 155.2);
+  --sidebar-accent-foreground: oklch(0.947 0.015 136.1);
+  --sidebar-border: oklch(0.345 0.037 153.1);
+  --sidebar-ring: oklch(0.691 0.151 135.7);
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+  }
+
+  body {
+    background-color: var(--color-background);
+    color: var(--color-foreground);
+  }
+}

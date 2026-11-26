@@ -1,0 +1,6 @@
+# Publicação no Netlify
+# O build gera o site em dist/ e o servidor (login, filtros, importação)
+# como função do Netlify em .netlify/functions-internal/, detectada automaticamente.
+[build]
+  command = "bun run build"
+  publish = "dist"

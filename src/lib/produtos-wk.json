@@ -1,0 +1,787 @@
+{
+ "540672": {
+  "codigo": "09010033",
+  "descricao": "TRIDECANTER DCT URANO 3 - OLEO DE PALMA",
+  "unidade": "MQ"
+ },
+ "1916928": {
+  "codigo": "01020117",
+  "descricao": "Óleo Bruto de Palma - CPO",
+  "unidade": "TON"
+ },
+ "1933312": {
+  "codigo": "01020118",
+  "descricao": "Óleo Bruto de Palmiste- PKO",
+  "unidade": "TON"
+ },
+ "2031616": {
+  "codigo": "02040124",
+  "descricao": "Torta de Palmiste",
+  "unidade": "TON"
+ },
+ "7864320": {
+  "codigo": "05026701",
+  "descricao": "MOTOR ELETRICO TRIFASICO 220/380V 0,25CV SEW",
+  "unidade": "UN"
+ },
+ "7880704": {
+  "codigo": "05026702",
+  "descricao": "MOTOR ELETRICO TRIFASICO 220/380/440V 5,5CV SEW",
+  "unidade": "UN"
+ },
+ "7897088": {
+  "codigo": "05026703",
+  "descricao": "MOTOR ELETRICO TRIFASICO 220/380V 3CV",
+  "unidade": "UN"
+ },
+ "13713408": {
+  "codigo": "05040837",
+  "descricao": "PNEU XL GRIP TL L3 BKT 17.5-25 20 LONAS",
+  "unidade": "PC"
+ },
+ "21020672": {
+  "codigo": "09021283",
+  "descricao": "GERADOR SLIM 500 KVA",
+  "unidade": "UN"
+ },
+ "21856256": {
+  "codigo": "01021334",
+  "descricao": "Óleo Refinado De Palma - PORBD",
+  "unidade": "TON"
+ },
+ "21970944": {
+  "codigo": "05011341",
+  "descricao": "Esticador De Corrente",
+  "unidade": "UN"
+ },
+ "25477120": {
+  "codigo": "03051555",
+  "descricao": "OXIGENIO 10M3",
+  "unidade": "M3"
+ },
+ "28983296": {
+  "codigo": "11031559",
+  "descricao": "PERNEIRA DE SEGURANÇA;SINT;PT;FORR;VELCR;400MM;ROSANIA/PERNEIRA 3T UDISEG",
+  "unidade": "PAR"
+ },
+ "28999680": {
+  "codigo": "11041770",
+  "descricao": "PROTETOR AUDITIVO;PLUG;C/CORDAO;UN;CA51390;POLYMER/PLUG COPOLIMERO",
+  "unidade": "UN"
+ },
+ "29999104": {
+  "codigo": "05011831",
+  "descricao": "CAIXA DE TRANSMISSAO (ESPECIFICO);INCOPALMA/10001002",
+  "unidade": "UN"
+ },
+ "30326784": {
+  "codigo": "01040120",
+  "descricao": "Ácido Graxo de Palma",
+  "unidade": "TON"
+ },
+ "30343168": {
+  "codigo": "50540504",
+  "descricao": "DRN225M4/FF 70.8090793504.0003.22",
+  "unidade": "UN"
+ },
+ "30572544": {
+  "codigo": "02011866",
+  "descricao": "Cff - Cacho De Fruto Fresco De Dende",
+  "unidade": "TON"
+ },
+ "33193984": {
+  "codigo": "03052026",
+  "descricao": "ARGILA CLARIFICANTE",
+  "unidade": "KG"
+ },
+ "34947072": {
+  "codigo": "09052133",
+  "descricao": "CARREGADEIRA DE RODAS SERIE CAT0924KKKW402467",
+  "unidade": "UN"
+ },
+ "35618816": {
+  "codigo": "01042174",
+  "descricao": "Fibra de Dendê",
+  "unidade": "TON"
+ },
+ "36077568": {
+  "codigo": "11022202",
+  "descricao": "LUVA DE SEGURANÇA;VAQUETA/RASPA;S/FORRO;TAM G;CZ;PROCIPA/LVPM0100069009G (10-11)",
+  "unidade": "PAR"
+ },
+ "36241408": {
+  "codigo": "02022212",
+  "descricao": "NOZES",
+  "unidade": "TON"
+ },
+ "36306944": {
+  "codigo": "02022216",
+  "descricao": "OLEO DE PALMISTE REFINADO - PKRBD",
+  "unidade": "TON"
+ },
+ "36323328": {
+  "codigo": "01022217",
+  "descricao": "Óleo de Palmiste Refinado - PKRBD",
+  "unidade": "TON"
+ },
+ "37847040": {
+  "codigo": "11022310",
+  "descricao": "CAPUZ DE SEGURANÇA;BONE ARABE;HELANCA;AZ;UN;CA46206;LOURDES/CA46206",
+  "unidade": "UN"
+ },
+ "42532864": {
+  "codigo": "09012596",
+  "descricao": "MINI CARREGADEIRA MODELO SR200 CHASSI JAFSR200CKM458833",
+  "unidade": "UN"
+ },
+ "43859968": {
+  "codigo": "09052677",
+  "descricao": "VEÍCULO MERCEDES BENZ-MOD. AXOR 3131/48 2021/2022 - CHASSI: 9BM958264N",
+  "unidade": "UN"
+ },
+ "54018048": {
+  "codigo": "05033297",
+  "descricao": "Tubo Aluminio 38,10x2,40 x 6000mm - Alongador Sacho",
+  "unidade": "UN"
+ },
+ "58933248": {
+  "codigo": "05063597",
+  "descricao": "Oleo Lubrificante 15w40 20lt",
+  "unidade": "BD"
+ },
+ "64389120": {
+  "codigo": "05013930",
+  "descricao": "VALVULA GAVETA;ASTM A216 GR WCB;FLG 8POL;300LBS;HASTE ASCEND",
+  "unidade": "UN"
+ },
+ "70139904": {
+  "codigo": "03034281",
+  "descricao": "MUDAS DE DENDE",
+  "unidade": "UN"
+ },
+ "73924608": {
+  "codigo": "09024512",
+  "descricao": "MOTOR E WEG 15CV 2 POLOS 220/440V IP55",
+  "unidade": "PC"
+ },
+ "75382784": {
+  "codigo": "09034601",
+  "descricao": "FURADEIRA GSB 24-2 1100W 220V BOSCH",
+  "unidade": "UN"
+ },
+ "80543744": {
+  "codigo": "09014916",
+  "descricao": "PRENSA DE PALMA;15TON/H;30KW;INCOPALMA/IPP15",
+  "unidade": "UN"
+ },
+ "81494016": {
+  "codigo": "11104974",
+  "descricao": "CINTA ABDOMINAL;ERGONOMICA C/SUSP;S/FAIXA REFLETIVA;TAM G",
+  "unidade": "PC"
+ },
+ "91062272": {
+  "codigo": "09035558",
+  "descricao": "ESMERILHADEIRA;115MM;710W;220V;BOSCH/GWS700 06013A30E0",
+  "unidade": "UN"
+ },
+ "95944704": {
+  "codigo": "09025856",
+  "descricao": "BOMBA SUBMERSA LEAO 1.5CV 220V",
+  "unidade": "UN"
+ },
+ "101859328": {
+  "codigo": "11036217",
+  "descricao": "CAMISA DE SEGURANÇA;CEDROTECH FR;AZ;ML;TAM GG;CA45376;MR SAFETY/CMFRPRO",
+  "unidade": "UN"
+ },
+ "103071744": {
+  "codigo": "05016291",
+  "descricao": "PLATAFORMA -Z- 4525J RT - Z452513-47609",
+  "unidade": "UN"
+ },
+ "117882880": {
+  "codigo": "11020003",
+  "descricao": "LUVA DE SEGURANÇA;RASPA;S/FORRO;TAM 9;AM;PLANALTO/LR001",
+  "unidade": "PR"
+ },
+ "119422976": {
+  "codigo": "50763",
+  "descricao": "PNEU LISO 295/80R22,5",
+  "unidade": "UN"
+ },
+ "119439360": {
+  "codigo": "50764",
+  "descricao": "PNEU TRAÇÃO MISTO 295/80R22,5",
+  "unidade": "UN"
+ },
+ "124747776": {
+  "codigo": "03020003",
+  "descricao": "FOSFATO NATURAL REATIVO 29%P20",
+  "unidade": "TON"
+ },
+ "137936896": {
+  "codigo": "09090001",
+  "descricao": "MEGOHMETRO DIGITAL MD5060X MEGABRAS C/IMPRESSORA E CERTIF",
+  "unidade": "UN"
+ },
+ "144211968": {
+  "codigo": "01040122",
+  "descricao": "Cinza",
+  "unidade": "TON"
+ },
+ "151781376": {
+  "codigo": "05030224",
+  "descricao": "FECHADURA BIOMETRICA ELETRONICA",
+  "unidade": "UN"
+ },
+ "152338432": {
+  "codigo": "09020015",
+  "descricao": "BOMBA SUBMERSA LEAO 3CV MONO 220V",
+  "unidade": "UN"
+ },
+ "155926528": {
+  "codigo": "05016710",
+  "descricao": "CILINDRO HIDRAULICO",
+  "unidade": "UN"
+ },
+ "156319744": {
+  "codigo": "05016734",
+  "descricao": "CILINDRO HIDRAULICO DO IMAVI",
+  "unidade": "UN"
+ },
+ "160235520": {
+  "codigo": "05016867",
+  "descricao": "CILINDRO (ESPECIFICO);INCOPALMA/90200001",
+  "unidade": "UN"
+ },
+ "166166528": {
+  "codigo": "50540529",
+  "descricao": "SELO MECÂNICO COMPLETO",
+  "unidade": "UN"
+ },
+ "171606016": {
+  "codigo": "050104745",
+  "descricao": "MOTOR DIESEL 47799209 SÉRIE-6180152 PÁ CARREGADEIRA W20 F",
+  "unidade": "UND"
+ },
+ "172163072": {
+  "codigo": "050105087",
+  "descricao": "MANCAL F 522 LC",
+  "unidade": "PÇ"
+ },
+ "172523520": {
+  "codigo": "050105302",
+  "descricao": "RADIO PORTATIL DEP450 VHF(136-174MHZ) 5W DE POTÊNCIA,16CH , IPSC",
+  "unidade": "UN"
+ },
+ "174227456": {
+  "codigo": "050106342",
+  "descricao": "BOMBA CENTRIFUGA KSB 7 ESTAGIOS MULTITEC C 50/7-4.1 10",
+  "unidade": "UN"
+ },
+ "175128576": {
+  "codigo": "050106891",
+  "descricao": "MOTOR LS U60 L4A UM180180MWM CHASSI-KR180070155",
+  "unidade": "PÇ"
+ },
+ "181223424": {
+  "codigo": "050110616",
+  "descricao": "VÁLVULA GAVETA 1.1/2'' FLANGEADA - 150LBS",
+  "unidade": "PÇ"
+ },
+ "186613760": {
+  "codigo": "050113900",
+  "descricao": "MOTOR ELÉTRICO TRIFÁSICO 15CV, 220/380/440V, W22, IR3 PREMIUM, MARCA: WEG",
+  "unidade": "PC"
+ },
+ "187891712": {
+  "codigo": "050114689",
+  "descricao": "PNEU AGRICOLA 12.4-24",
+  "unidade": "UN"
+ },
+ "187908096": {
+  "codigo": "050114695",
+  "descricao": "PNEU AGRICOLA 18.4-30",
+  "unidade": "UN"
+ },
+ "188104704": {
+  "codigo": "030114815",
+  "descricao": "Fertilizante 10.07.20 + 3,3s+2,4mg+0,75b",
+  "unidade": "TON"
+ },
+ "192479232": {
+  "codigo": "050117481",
+  "descricao": "MOTOR ELETRICO INDUÇAO TRIF. 220/380/440V 5CV",
+  "unidade": "PÇ"
+ },
+ "193593344": {
+  "codigo": "050118167",
+  "descricao": "PNEU AGRICOLA 9.5-24",
+  "unidade": "UN"
+ },
+ "193609728": {
+  "codigo": "050118173",
+  "descricao": "PNEU AGRICOLA 14.9-28",
+  "unidade": "UN"
+ },
+ "193626112": {
+  "codigo": "050118180",
+  "descricao": "Pneu Agricola 18.4-34",
+  "unidade": "UN"
+ },
+ "194740224": {
+  "codigo": "50540533",
+  "descricao": "CALÇO BOMBA CA 050 020",
+  "unidade": "UN"
+ },
+ "194756608": {
+  "codigo": "50540534",
+  "descricao": "CALÇO BOMBA CA 050 030",
+  "unidade": "UN"
+ },
+ "194822144": {
+  "codigo": "050118919",
+  "descricao": "PUNÇÃO GEKA",
+  "unidade": "CJ"
+ },
+ "195346432": {
+  "codigo": "050119238",
+  "descricao": "TAMBOR DCT JUPITER 3 - DC 4-00134 (CA15) PADRAO",
+  "unidade": "CJ"
+ },
+ "195657728": {
+  "codigo": "050119422",
+  "descricao": "EVAPORADORA DE AR CONDICIONADO 12000 BTUS",
+  "unidade": "UN"
+ },
+ "195674112": {
+  "codigo": "050119439",
+  "descricao": "CONDICIONADORA DE AR CONDICIONADO 12000 BTUS",
+  "unidade": "UN"
+ },
+ "201261056": {
+  "codigo": "50540589",
+  "descricao": "Motoredutor Ka87/t Drn100l4-3,7kw-1740/83,34",
+  "unidade": "PÇ"
+ },
+ "201342976": {
+  "codigo": "50540594",
+  "descricao": "Motor Elétrico 30kw - 200m - 1780rpm Weg",
+  "unidade": "PÇ"
+ },
+ "201359360": {
+  "codigo": "50540595",
+  "descricao": "Motor Elétrico Dre280m4/fi - 90kw - 1784rpm Sew",
+  "unidade": "PÇ"
+ },
+ "205012992": {
+  "codigo": "050540576",
+  "descricao": "MAQUINA DE SOLDA INVERSORA;MMA/TIG;4MM;10-200A;220V;ESAB/ROGUE LHN242I",
+  "unidade": "UND"
+ },
+ "210534400": {
+  "codigo": "99687",
+  "descricao": "Maquinas E Implementos Agricolas",
+  "unidade": "UN"
+ },
+ "210878464": {
+  "codigo": "120113865",
+  "descricao": "Saco Plastico Liso Azul 745X810X0,12",
+  "unidade": "UN"
+ },
+ "212123648": {
+  "codigo": "59540642",
+  "descricao": "Excitatriz Estática Grameyer Grt8-th1 100a",
+  "unidade": "UN"
+ },
+ "212451328": {
+  "codigo": "01040123",
+  "descricao": "Borra- Subproduto",
+  "unidade": "TON"
+ },
+ "217022464": {
+  "codigo": "0501177126",
+  "descricao": "Selo Mecânico Completo para 260 Cº Refrig. Água - Bomba Imbil Ini 32250.1 – 0000097985",
+  "unidade": "PÇ"
+ },
+ "218546176": {
+  "codigo": "050267393",
+  "descricao": "MOTOR ELÉTRICO TRIFASICO 5.5 KW",
+  "unidade": "UND"
+ },
+ "221528064": {
+  "codigo": "120113486",
+  "descricao": "CAIXA PAPELAO;PURIPALMA;380X274X260MM;24KG",
+  "unidade": "UN"
+ },
+ "221659136": {
+  "codigo": "50267497",
+  "descricao": "Selo Mecânico Simples Cartucho 11 Bomba Imbil Itap 32200",
+  "unidade": "UN"
+ },
+ "221839360": {
+  "codigo": "50267508",
+  "descricao": "Selo Mecânico Simples Cartucho 11-62 Bomba Imbil Ini 32200",
+  "unidade": "UN"
+ },
+ "222625792": {
+  "codigo": "01030001",
+  "descricao": "Gordura Vegetal Pregiata VN Palma - Caixa 24Kg",
+  "unidade": "CX"
+ },
+ "222658560": {
+  "codigo": "01030002",
+  "descricao": "Gordura Vegetal Pregiata VN Palma - Balde 14,5Kg",
+  "unidade": "BD"
+ },
+ "222674944": {
+  "codigo": "01030003",
+  "descricao": "Gordura Vegetal Pregiata VN 46 - Caixa 24Kg",
+  "unidade": "CX"
+ },
+ "223051776": {
+  "codigo": "050267477",
+  "descricao": "MOTOR ELÉTRICO WEG 7.5(10) KW(CV) 3530 RPM 220/380 V",
+  "unidade": "UND"
+ },
+ "224329728": {
+  "codigo": "99830",
+  "descricao": "ARGUS CAIXA 4X5L DETERGENTE NEUTRO",
+  "unidade": "CX"
+ },
+ "225001472": {
+  "codigo": "50267647",
+  "descricao": "Jogo De Vedações Bomba Imbil Ini 125250",
+  "unidade": "JG"
+ },
+ "226066432": {
+  "codigo": "09021404",
+  "descricao": "MOTOR ELETRICO;TRIF;55KW;4P;220/380/440V;3565RPM;B3D;FECH",
+  "unidade": "UN"
+ },
+ "230195200": {
+  "codigo": "050267498",
+  "descricao": "VIBRADOR ELETROMECANICO MOD. MR-100-W IP-65220/380/440V 60HZ",
+  "unidade": "UND"
+ },
+ "230342656": {
+  "codigo": "59540714",
+  "descricao": "MOTOREDUTOR FA97/G DRN132LP4/BE20-11KW-1170/34",
+  "unidade": "UN"
+ },
+ "232341504": {
+  "codigo": "02040125",
+  "descricao": "Óleo Ácido de Palma",
+  "unidade": "TON"
+ },
+ "232439808": {
+  "codigo": "02022217",
+  "descricao": "ÓLEO DE ALGODÃO REFINADO - BALDE 14,5KG",
+  "unidade": "BD"
+ },
+ "232456192": {
+  "codigo": "02022218",
+  "descricao": "Óleo Recuperado - Efluente",
+  "unidade": "TON"
+ },
+ "233062400": {
+  "codigo": "01030004",
+  "descricao": "Gordura Vegetal Pregiata VN Palmiste - Balde 14,5Kg",
+  "unidade": "BD"
+ },
+ "233570304": {
+  "codigo": "05043772",
+  "descricao": "PNEU ARO 25, REF:17.5-25 L5 TL 24 LONAS",
+  "unidade": "UN"
+ },
+ "233586688": {
+  "codigo": "05043773",
+  "descricao": "PNEU ARO 25, REF:17.5-25 L3 TL 20 LONAS",
+  "unidade": "UN"
+ },
+ "237010944": {
+  "codigo": "59540964",
+  "descricao": "ACOPLAMENTO FLEX;ELASTICO;194X204,50MM;MADEMIL/GR194",
+  "unidade": "UND"
+ },
+ "241008640": {
+  "codigo": "03052300",
+  "descricao": "Estearina de Palma",
+  "unidade": "KG"
+ },
+ "243810304": {
+  "codigo": "050267553",
+  "descricao": "RADIO PORTATIL (TRANSCEPTOR);MOTOROLA/DEP550E VHF",
+  "unidade": "UN"
+ },
+ "243826688": {
+  "codigo": "050267554",
+  "descricao": "RADIO PORTATIL (TRANSCEPTOR);MOTOROLA/DGP5050 VHF",
+  "unidade": "UN"
+ },
+ "248594432": {
+  "codigo": "59541434",
+  "descricao": "Motor LS U80 MWM 4 Cilindros - 1104D-44T - Tier 3 / Diesel",
+  "unidade": "UN"
+ },
+ "250249216": {
+  "codigo": "11033829",
+  "descricao": "LUVA DE SEGURANÇA;COURO;C/FORRO;TAM 10;AM;ANSELL/ACTIVARMR 43216",
+  "unidade": "PAR"
+ },
+ "252116992": {
+  "codigo": "09026705",
+  "descricao": "MOTOR ELETRICO;TRIF;250CV;6P;220/380/440V;1190RPM;B3D;FECH",
+  "unidade": "UN"
+ },
+ "256901120": {
+  "codigo": "156819",
+  "descricao": "PALETE PBR USADO",
+  "unidade": "UN"
+ },
+ "257048576": {
+  "codigo": "050119504",
+  "descricao": "VALVULA BORBOLETA;FOFO;WAFER;24POL;150LBS",
+  "unidade": "UN"
+ },
+ "257851392": {
+  "codigo": "01030006",
+  "descricao": "GORDURA VEGETAL;PALMA PURIPALMA;CAIXA 24KG",
+  "unidade": "CX"
+ },
+ "257867776": {
+  "codigo": "01030007",
+  "descricao": "GORDURA VEGETAL;PALMA PURIPALMA;BALDE 14,5KG",
+  "unidade": "BD"
+ },
+ "257884160": {
+  "codigo": "01030008",
+  "descricao": "GORDURA VEGETAL;PALMISTE PURIPALMA;BALDE 14,5KG",
+  "unidade": "BD"
+ },
+ "257900544": {
+  "codigo": "01030009",
+  "descricao": "GORDURA VEGETAL;MULTIUSO 25 PURIPALMA;BALDE 14,5KG",
+  "unidade": "BD"
+ },
+ "257916928": {
+  "codigo": "01030010",
+  "descricao": "GORDURA VEGETAL;MULTIUSO 42 PURIPALMA;CAIXA 24KG",
+  "unidade": "CX"
+ },
+ "257933312": {
+  "codigo": "01030011",
+  "descricao": "GORDURA VEGETAL;MULTIUSO 46 PURIPALMA;CAIXA 24KG",
+  "unidade": "CX"
+ },
+ "257949696": {
+  "codigo": "01030012",
+  "descricao": "MARGARINA;80% C/SAL PURIPALMA;BALDE 14,5KG",
+  "unidade": "BD"
+ },
+ "261046272": {
+  "codigo": "09052659",
+  "descricao": "CAMINHAO;6 CIL;286CV;BR;25/25;MERCEDES BENZ/ATEGO BLUE TEC 6 2730 6X4",
+  "unidade": "UN"
+ },
+ "261619712": {
+  "codigo": "09016091",
+  "descricao": "TRATOR;ESTANDAR/CABINE FECH;91CV;JOHN DEERE/5090E",
+  "unidade": "UN"
+ },
+ "261816320": {
+  "codigo": "120113505",
+  "descricao": "BALDE;P/MARGARINA 80PCT S/SAL VN;PP;BR;RETANGULAR:315X249X300MM:IML",
+  "unidade": "UN"
+ },
+ "261832704": {
+  "codigo": "120113506",
+  "descricao": "BALDE;P/MARGARINA 80PCT C/SAL VN;PP;BR;RETANGULAR:315X249X300MM:IML",
+  "unidade": "UN"
+ },
+ "261849088": {
+  "codigo": "120113507",
+  "descricao": "TAMPA;PP;DOURADA;RETANGULAR:26,5X242X287,5MM",
+  "unidade": "UN"
+ },
+ "261898240": {
+  "codigo": "030114818",
+  "descricao": "FERTILIZANTE;GRANULADO;A GRANEL;NPK 11-08-24 +3PCT S+1,7MG+0,75PCT B",
+  "unidade": "TON"
+ },
+ "262701056": {
+  "codigo": "05043777",
+  "descricao": "PNEU AGRICOLA;ARO 24;LARG 14,9POL;DIAG;6 L;C/CAM;GOOD YEAR/DYNA TORQUE II 14.9-24",
+  "unidade": "UN"
+ },
+ "262717440": {
+  "codigo": "05043778",
+  "descricao": "PNEU AGRICOLA;ARO 26;LARG 23,1POL;DIAG;12 L;C/CAM;GOOD YEAR/DYNA TORQUE III R1 TT 23.1-26",
+  "unidade": "UN"
+ },
+ "262995968": {
+  "codigo": "050119685",
+  "descricao": "BOMBA (ESPECIFICO);LS TRACTOR/40265373",
+  "unidade": "UN"
+ },
+ "264962048": {
+  "codigo": "09026760",
+  "descricao": "MOTOREDUTOR;1753/14RPM;1,5KW;SEW/R87DRN90SP4",
+  "unidade": "UN"
+ },
+ "265306112": {
+  "codigo": "050119809",
+  "descricao": "COPO (ESPECIFICO);MASP/6778",
+  "unidade": "UN"
+ },
+ "265699328": {
+  "codigo": "01030014",
+  "descricao": "GORDURA VEGETAL;PALMA;TON",
+  "unidade": "TON"
+ },
+ "268419072": {
+  "codigo": "02050058",
+  "descricao": "GLICERINA REFINADA",
+  "unidade": "TON"
+ },
+ "268664832": {
+  "codigo": "5954234",
+  "descricao": "BICO (ESPECIFICO);LS TRACTOR/40265229",
+  "unidade": "UN"
+ },
+ "268713984": {
+  "codigo": "030114820",
+  "descricao": "FERTILIZANTE;GRANULADO;A GRANEL;NPK 13-05-25 +2PCT S+0,75PCT B",
+  "unidade": "TON"
+ },
+ "269385728": {
+  "codigo": "09026767",
+  "descricao": "MOTOREDUTOR;1764/296RPM;5,5KW;SEW/FF67DRN112MP4",
+  "unidade": "UN"
+ },
+ "269418496": {
+  "codigo": "164457",
+  "descricao": "Tubo Metalico em Aluminio Interno - Dimensoes 32,00mm x 27,00mm x 2,38 (espessura) x 6000mm de Comprimento",
+  "unidade": "UN"
+ },
+ "273448960": {
+  "codigo": "5954441",
+  "descricao": "VALVULA ESFERA;BIP;ASTM A351 GR CF8;FLG 6POL;300LBS;ATUAD",
+  "unidade": "UN"
+ },
+ "275005440": {
+  "codigo": "09026788",
+  "descricao": "MOTOR ELETRICO;TRIF;3CV;4P;220/380V;1720RPM;B5;DEXCO/MAC422T562-HS",
+  "unidade": "UN"
+ },
+ "275021824": {
+  "codigo": "09026789",
+  "descricao": "MOTOR ELETRICO;TRIF;2,2KW;4P;220/440V;1756RPM;M1;FECH",
+  "unidade": "UN"
+ },
+ "275316736": {
+  "codigo": "09026790",
+  "descricao": "MOTOR ELETRICO;TRIF;3,7KW;4P;220/440V;1758RPM;B5;VENT",
+  "unidade": "UN"
+ },
+ "275988480": {
+  "codigo": "168461",
+  "descricao": "PROTETOR ARO 10 2000 RADIAL 20 18CM SBN",
+  "unidade": "UN"
+ },
+ "276348928": {
+  "codigo": "5954523",
+  "descricao": "ROLAMENTO RIG ESFERAS;AÇO CARB;170X215X22MM;61834 ZZ",
+  "unidade": "UN"
+ },
+ "277118976": {
+  "codigo": "01020124",
+  "descricao": "OLEO DE ALGODAO REFINADO;PURICOTTON;BALDE 14,5KG",
+  "unidade": "BD"
+ },
+ "285261824": {
+  "codigo": "01030015",
+  "descricao": "GORDURA VEGETAL;PALMA PURIPALMA 35B;CAIXA 24KG",
+  "unidade": "CX"
+ },
+ "285278208": {
+  "codigo": "01030016",
+  "descricao": "GORDURA VEGETAL;PALMA PURIPALMA 35F;CAIXA 24KG",
+  "unidade": "CX"
+ },
+ "285294592": {
+  "codigo": "01030017",
+  "descricao": "GORDURA VEGETAL;PALMA PURIPALMA 35L;CAIXA 24KG",
+  "unidade": "CX"
+ },
+ "286932992": {
+  "codigo": "7.00837",
+  "descricao": "RESSONADOR LASER RFL-C2000",
+  "unidade": "PC"
+ },
+ "288342016": {
+  "codigo": "09026809",
+  "descricao": "MOTOR COMBUSTAO;3CIL;3300CM3;78CV;DIESEL/BIODIESEL;AGCO POWER/320DS",
+  "unidade": "UN"
+ },
+ "289144832": {
+  "codigo": "01030020",
+  "descricao": "Gordura Vegetal Pregiata VN Palma - Caixa 24Kg",
+  "unidade": "CX"
+ },
+ "293306368": {
+  "codigo": "09026821",
+  "descricao": "MOTOR ELETRICO;TRIF;11KW;4P;220/440V;1770RPM;M1;FECH;SEW/DRN132LP4/FG",
+  "unidade": "UN"
+ },
+ "294354944": {
+  "codigo": "09026823",
+  "descricao": "MOTOR ELETRICO;TRIF;5,5KW;4P;220/380/440V;1750RPM;B14D;FECH",
+  "unidade": "UN"
+ },
+ "294813696": {
+  "codigo": "050105473",
+  "descricao": "INSETICIDA;LUFENUROM;BB 5L;SYNGENTA/MATCH EC",
+  "unidade": "GL"
+ },
+ "294830080": {
+  "codigo": "050105474",
+  "descricao": "INSETICIDA;THURINGIENSIS;GL 10L;SUMITOMO/DIPEL",
+  "unidade": "BD"
+ },
+ "295043072": {
+  "codigo": "09052660",
+  "descricao": "TRATOR;ESTANDAR/CABINE ABERTA;60CV;JOHN DEERE/5060E",
+  "unidade": "UN"
+ },
+ "295698432": {
+  "codigo": "01030021",
+  "descricao": "GORDURA VEGETAL;PALMA PURIPALMA 35B;CAIXA 20KG",
+  "unidade": "CX"
+ },
+ "298614784": {
+  "codigo": "050108327",
+  "descricao": "CILINDRO (ESPECIFICO);ECO AGRICOLA/1038009",
+  "unidade": "UN"
+ },
+ "298844160": {
+  "codigo": "01030022",
+  "descricao": "GORDURA VEGETAL;PALMA PURIPALMA;BALDE 3KG",
+  "unidade": "BD"
+ },
+ "298975232": {
+  "codigo": "01030023",
+  "descricao": "ÓLEO DE SOJA SATURADO",
+  "unidade": "TON"
+ },
+ "302006272": {
+  "codigo": "09026828",
+  "descricao": "MOTOR ELETRICO;TRIF;45KW;4P;220/440V;1785RPM;B5;VENT;SEW/DRN225M4/FF",
+  "unidade": "UN"
+ },
+ "302153728": {
+  "codigo": "01030025",
+  "descricao": "GORDURA VEGETAL;PALMA DIPALMA;BALDE 14KG",
+  "unidade": "BD"
+ }
+}

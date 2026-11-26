@@ -1,0 +1,536 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { useMemo, useState } from "react";
+import { PageGuard } from "@/components/page-guard";
+import {
+  Kpi,
+  KpiGrid,
+  PageHeader,
+  Painel,
+  Selo,
+  TabelaPaginada,
+  brl2,
+  brlCurto,
+  dataBR,
+  n0,
+  type Coluna,
+} from "@/components/painel";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { listarNotasWk } from "@/lib/notas.functions";
+import { CampoDetalhe, DetalheWk } from "@/components/detalhe-wk";
+import type { NotaLinha } from "@/lib/notas.server";
+
+export const Route = createFileRoute("/_authenticated/notas")({
+  component: Pagina,
+  head: () => ({ meta: [{ title: "Notas Fiscais — Portal Comercial WK" }] }),
+});
+
+/* ------------------------------ período ------------------------------ */
+
+const iso = (d: Date) =>
+  `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const hoje = () => new Date();
+const ATALHOS: { label: string; periodo: () => [string, string] }[] = [
+  {
+    label: "Este mês",
+    periodo: () => {
+      const h = hoje();
+      return [iso(new Date(h.getFullYear(), h.getMonth(), 1)), iso(h)];
+    },
+  },
+  {
+    label: "Mês passado",
+    periodo: () => {
+      const h = hoje();
+      return [
+        iso(new Date(h.getFullYear(), h.getMonth() - 1, 1)),
+        iso(new Date(h.getFullYear(), h.getMonth(), 0)),
+      ];
+    },
+  },
+  {
+    label: "Últimos 90 dias",
+    periodo: () => {
+      const h = hoje();
+      return [iso(new Date(h.getFullYear(), h.getMonth(), h.getDate() - 89)), iso(h)];
+    },
+  },
+  {
+    label: "Este ano",
+    periodo: () => {
+      const h = hoje();
+      return [iso(new Date(h.getFullYear(), 0, 1)), iso(h)];
+    },
+  },
+];
+
+/* ------------------------------ página ------------------------------ */
+
+const SELECT =
+  "h-9 rounded-md border bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
+
+function Pagina() {
+  const [rascunho, setRascunho] = useState<[string, string]>(ATALHOS[0]!.periodo());
+  const [periodo, setPeriodo] = useState<[string, string]>(rascunho);
+  const [forcar, setForcar] = useState(0);
+
+  const q = useQuery({
+    queryKey: ["notas-wk", periodo[0], periodo[1], forcar],
+    queryFn: () =>
+      listarNotasWk({ data: { inicio: periodo[0], fim: periodo[1], atualizar: forcar > 0 } }),
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
+
+  // filtros locais (sem ir ao WK de novo)
+  const [tipo, setTipo] = useState("");
+  const [situacao, setSituacao] = useState("");
+  const [finalidade, setFinalidade] = useState("");
+  const [uf, setUf] = useState("");
+  const [municipio, setMunicipio] = useState("");
+  const [busca, setBusca] = useState("");
+  // os campos acima são o rascunho; a tela só muda ao clicar em "Filtrar"
+  const rascunhoFiltro = { tipo, situacao, finalidade, uf, municipio, busca };
+  const [filtro, setFiltro] = useState(rascunhoFiltro);
+  const alterado = JSON.stringify(rascunhoFiltro) !== JSON.stringify(filtro);
+  const aplicarFiltro = () => {
+    setFiltro(rascunhoFiltro);
+    setPage(0);
+  };
+  const limparFiltro = () => {
+    const vazio = { tipo: "", situacao: "", finalidade: "", uf: "", municipio: "", busca: "" };
+    setTipo("");
+    setSituacao("");
+    setFinalidade("");
+    setUf("");
+    setMunicipio("");
+    setBusca("");
+    setFiltro(vazio);
+    setPage(0);
+  };
+  const [aberta, setAberta] = useState<NotaLinha | null>(null);
+
+  const todas = q.data?.notas ?? [];
+  const opcoes = useMemo(() => {
+    const u = (k: keyof NotaLinha) =>
+      [...new Set(todas.map((n) => String(n[k] ?? "")).filter(Boolean))].sort();
+    // municípios da UF escolhida (ou de todas)
+    const municipios = [
+      ...new Set(
+        todas
+          .filter((n) => !uf || n.uf === uf)
+          .map((n) => n.municipio)
+          .filter(Boolean),
+      ),
+    ].sort((a, b) => a.localeCompare(b, "pt-BR"));
+    return { situacao: u("situacao"), finalidade: u("finalidade"), uf: u("uf"), municipios };
+  }, [todas, uf]);
+
+  const filtradas = useMemo(() => {
+    const b = filtro.busca.trim().toLowerCase();
+    return todas.filter(
+      (n) =>
+        (!filtro.tipo || n.tipo === filtro.tipo) &&
+        (!filtro.situacao || n.situacao === filtro.situacao) &&
+        (!filtro.finalidade || n.finalidade === filtro.finalidade) &&
+        (!filtro.uf || n.uf === filtro.uf) &&
+        (!filtro.municipio || n.municipio === filtro.municipio) &&
+        (!b ||
+          [
+            n.nf,
+            n.nfOrigem,
+            n.historico,
+            n.cliente,
+            n.clienteCodigo,
+            n.cnpj,
+            n.endereco,
+            n.natureza,
+            n.cfop,
+            n.representante,
+            n.pedidos,
+            n.chave,
+          ]
+            .join(" ")
+            .toLowerCase()
+            .includes(b)),
+    );
+  }, [todas, filtro]);
+
+  const validas = filtradas.filter((n) => !n.cancelada);
+  const soma = (l: NotaLinha[]) => l.reduce((s, n) => s + (n.valorTotal || 0), 0);
+  const kpi = {
+    notas: filtradas.length,
+    total: soma(validas),
+    saidas: soma(validas.filter((n) => n.tipo === "Saída")),
+    entradas: soma(validas.filter((n) => n.tipo === "Entrada")),
+    canceladas: filtradas.length - validas.length,
+    clientes: new Set(validas.map((n) => n.clienteCodigo || n.cliente)).size,
+  };
+
+  // ordenação e página
+  const [sort, setSort] = useState("data");
+  const [desc, setDesc] = useState(true);
+  const [page, setPage] = useState(0);
+  const pageSize = 50;
+  const ordenadas = useMemo(() => {
+    const k = sort as keyof NotaLinha;
+    return [...filtradas].sort((a, b) => {
+      const x = a[k] ?? "";
+      const y = b[k] ?? "";
+      const c =
+        typeof x === "number" && typeof y === "number"
+          ? x - y
+          : String(x).localeCompare(String(y), "pt-BR");
+      return desc ? -c : c;
+    });
+  }, [filtradas, sort, desc]);
+  const paginaAtual = Math.min(page, Math.max(0, Math.ceil(ordenadas.length / pageSize) - 1));
+  const rows = ordenadas.slice(paginaAtual * pageSize, (paginaAtual + 1) * pageSize);
+
+  const colunas: Coluna[] = [
+    { key: "data", label: "Emissão", sort: true, render: (r) => dataBR(r["data"]) },
+    { key: "nf", label: "NF", sort: true, align: "right", render: (r) => String(r["nf"] ?? "—") },
+    { key: "serie", label: "Série" },
+    { key: "tipo", label: "Tipo", sort: true },
+    { key: "finalidade", label: "Finalidade", sort: true },
+    {
+      key: "situacao",
+      label: "Situação",
+      sort: true,
+      render: (r) => (
+        <Selo tom={r["cancelada"] ? "alerta" : r["situacao"] === "Autorizada" ? "bom" : "aviso"}>
+          {String(r["situacao"] || "—")}
+        </Selo>
+      ),
+    },
+    { key: "cliente", label: "Cliente / Fornecedor", sort: true, className: "min-w-[220px]" },
+    { key: "cnpj", label: "CNPJ/CPF" },
+    { key: "municipio", label: "Município", sort: true },
+    { key: "uf", label: "UF", sort: true },
+    { key: "natureza", label: "Natureza da operação", sort: true, className: "min-w-[180px]" },
+    { key: "cfop", label: "CFOP", sort: true },
+    { key: "representante", label: "Representante", sort: true },
+    { key: "pedidos", label: "Pedido" },
+    { key: "nfOrigem", label: "NF origem (dev.)", sort: true },
+    { key: "historico", label: "Histórico", className: "min-w-[220px]" },
+    { key: "transportadora", label: "Transportadora", sort: true },
+    { key: "fretePorConta", label: "Frete" },
+    {
+      key: "pesoLiquido",
+      label: "Peso líq. (kg)",
+      sort: true,
+      align: "right",
+      render: (r) => n0(r["pesoLiquido"]),
+    },
+    { key: "especie", label: "Espécie" },
+    {
+      key: "valorFrete",
+      label: "Vlr frete",
+      sort: true,
+      align: "right",
+      render: (r) => brl2(r["valorFrete"]),
+    },
+    {
+      key: "valorTotal",
+      label: "Valor total",
+      sort: true,
+      align: "right",
+      render: (r) => brl2(r["valorTotal"]),
+    },
+  ];
+
+  function exportarCsv() {
+    const cab = colunas.map((c) => c.label).concat("Chave de acesso");
+    const linhas = ordenadas.map((n) =>
+      colunas
+        .map((c) => {
+          const v = n[c.key as keyof NotaLinha];
+          if (c.key === "data") return dataBR(v);
+          if (typeof v === "number") return v.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+          return String(v ?? "");
+        })
+        .concat(n.chave),
+    );
+    const csv = [cab, ...linhas]
+      .map((l) => l.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(";"))
+      .join("\r\n");
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }));
+    a.download = `notas-wk_${periodo[0]}_${periodo[1]}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  }
+
+  const erro = q.error instanceof Error ? q.error.message : q.error ? String(q.error) : "";
+
+  return (
+    <PageGuard page="wk_notas">
+      <div className="space-y-4">
+        <PageHeader
+          title="Notas Fiscais"
+          subtitle={
+            q.data
+              ? `Todas as notas do WK · lido às ${new Date(q.data.lidoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`
+              : "Todas as notas fiscais, lidas direto do WK Radar"
+          }
+          right={
+            <div className="flex gap-2">
+              <Button
+                variant="outline"
+                onClick={() => setForcar((f) => f + 1)}
+                disabled={q.isFetching}
+              >
+                {q.isFetching ? "Lendo o WK…" : "Atualizar"}
+              </Button>
+              <Button variant="outline" onClick={exportarCsv} disabled={!ordenadas.length}>
+                Exportar CSV
+              </Button>
+            </div>
+          }
+        />
+
+        <Painel
+          title="Período"
+          subtitle="As notas são lidas do WK mês a mês (até 12 meses por consulta)"
+        >
+          <div className="flex flex-wrap items-end gap-2">
+            <label className="text-xs text-muted-foreground">
+              De
+              <Input
+                type="date"
+                className="mt-1 w-40"
+                value={rascunho[0]}
+                onChange={(e) => setRascunho([e.target.value, rascunho[1]])}
+              />
+            </label>
+            <label className="text-xs text-muted-foreground">
+              Até
+              <Input
+                type="date"
+                className="mt-1 w-40"
+                value={rascunho[1]}
+                onChange={(e) => setRascunho([rascunho[0], e.target.value])}
+              />
+            </label>
+            <Button
+              onClick={() => {
+                setPage(0);
+                setPeriodo(rascunho);
+              }}
+              disabled={q.isFetching || (rascunho[0] === periodo[0] && rascunho[1] === periodo[1])}
+            >
+              Buscar
+            </Button>
+            <div className="flex flex-wrap gap-1">
+              {ATALHOS.map((a) => (
+                <Button
+                  key={a.label}
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    const p = a.periodo();
+                    setRascunho(p);
+                    setPeriodo(p);
+                    setPage(0);
+                  }}
+                >
+                  {a.label}
+                </Button>
+              ))}
+            </div>
+          </div>
+        </Painel>
+
+        {erro ? (
+          <div className="rounded-xl border border-[#F2C7C3] bg-[#FBE4E2] px-4 py-3 text-sm text-[#B3261E]">
+            Não foi possível ler as notas do WK: {erro}
+          </div>
+        ) : null}
+
+        {q.data?.avisos.length ? (
+          <div className="rounded-xl border border-[#F3D9AE] bg-[#FDF0DD] px-4 py-3 text-sm text-[#8A5300]">
+            O usuário de sistema do WK ainda não tem permissão nestas rotas, por isso alguns nomes
+            (cliente, representante, transportadora ou natureza) aparecem vazios:{" "}
+            <span className="font-mono text-xs">{q.data.avisos.join(", ")}</span>
+          </div>
+        ) : null}
+
+        <KpiGrid>
+          <Kpi label="Notas" value={q.isLoading ? "…" : n0(kpi.notas)} hint="no filtro" />
+          <Kpi
+            label="Valor total"
+            value={q.isLoading ? "…" : brlCurto(kpi.total)}
+            hint="sem canceladas"
+            tone="bom"
+          />
+          <Kpi label="Saídas" value={q.isLoading ? "…" : brlCurto(kpi.saidas)} />
+          <Kpi label="Entradas" value={q.isLoading ? "…" : brlCurto(kpi.entradas)} />
+          <Kpi
+            label="Canceladas"
+            value={q.isLoading ? "…" : n0(kpi.canceladas)}
+            tone={kpi.canceladas ? "alerta" : "default"}
+            hint="canceladas, inutilizadas ou denegadas"
+          />
+          <Kpi label="Clientes / fornecedores" value={q.isLoading ? "…" : n0(kpi.clientes)} />
+        </KpiGrid>
+
+        <Painel
+          title="Todas as notas"
+          subtitle="Escolha os filtros e clique em Filtrar (não leem o WK de novo)"
+        >
+          <div className="mb-3 flex flex-wrap gap-2">
+            <Input
+              className="min-w-[240px] flex-1"
+              placeholder="Buscar NF, cliente, CNPJ, CFOP, pedido, representante…"
+              value={busca}
+              onChange={(e) => setBusca(e.target.value)}
+              onKeyDown={(e) => (e.key === "Enter" ? aplicarFiltro() : null)}
+            />
+            <select
+              className={SELECT}
+              value={tipo}
+              onChange={(e) => {
+                setTipo(e.target.value);
+              }}
+            >
+              <option value="">Entradas e saídas</option>
+              <option value="Saída">Saídas</option>
+              <option value="Entrada">Entradas</option>
+            </select>
+            <select
+              className={SELECT}
+              value={finalidade}
+              onChange={(e) => {
+                setFinalidade(e.target.value);
+              }}
+            >
+              <option value="">Todas as finalidades</option>
+              {opcoes.finalidade.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
+            <select
+              className={SELECT}
+              value={situacao}
+              onChange={(e) => {
+                setSituacao(e.target.value);
+              }}
+            >
+              <option value="">Todas as situações</option>
+              {opcoes.situacao.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
+            <select
+              className={SELECT}
+              value={uf}
+              onChange={(e) => {
+                setUf(e.target.value);
+                setMunicipio("");
+              }}
+            >
+              <option value="">Todas as UFs</option>
+              {opcoes.uf.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
+            <select
+              className={SELECT}
+              value={municipio}
+              onChange={(e) => {
+                setMunicipio(e.target.value);
+              }}
+            >
+              <option value="">
+                {uf ? `Todos os municípios de ${uf}` : "Todos os municípios"}
+              </option>
+              {opcoes.municipios.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
+            <Button onClick={aplicarFiltro} variant={alterado ? "default" : "outline"}>
+              Filtrar
+            </Button>
+            <Button variant="ghost" onClick={limparFiltro}>
+              Limpar
+            </Button>
+            {alterado ? (
+              <span className="self-center text-xs text-[#8A5300]">
+                Filtros alterados — clique em Filtrar
+              </span>
+            ) : null}
+          </div>
+          <TabelaPaginada
+            colunas={colunas}
+            rows={rows as unknown as Record<string, unknown>[]}
+            total={ordenadas.length}
+            page={paginaAtual}
+            pageSize={pageSize}
+            onPage={setPage}
+            sort={sort}
+            desc={desc}
+            onSort={(k) => {
+              if (k === sort) setDesc((d) => !d);
+              else {
+                setSort(k);
+                setDesc(true);
+              }
+              setPage(0);
+            }}
+            onRow={(r) => setAberta(r as unknown as NotaLinha)}
+            carregando={q.isLoading}
+            vazio={erro ? "Sem dados." : "Nenhuma nota no período."}
+          />
+        </Painel>
+        <DetalheWk
+          tipo="nota"
+          id={aberta?.id ?? null}
+          titulo={aberta ? `NF ${aberta.nf ?? ""} · série ${aberta.serie}` : ""}
+          subtitulo={
+            aberta
+              ? `${aberta.tipo} · ${aberta.finalidade} · emitida em ${dataBR(aberta.data)}`
+              : ""
+          }
+          onFechar={() => setAberta(null)}
+          resumo={
+            aberta ? (
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                <CampoDetalhe label="Situação">
+                  <Selo
+                    tom={
+                      aberta.cancelada
+                        ? "alerta"
+                        : aberta.situacao === "Autorizada"
+                          ? "bom"
+                          : "aviso"
+                    }
+                  >
+                    {aberta.situacao}
+                  </Selo>
+                </CampoDetalhe>
+                <CampoDetalhe label="Cliente / fornecedor">
+                  {[aberta.cliente, aberta.uf].filter(Boolean).join(" · ")}
+                </CampoDetalhe>
+                <CampoDetalhe label="CNPJ/CPF">{aberta.cnpj}</CampoDetalhe>
+                <div className="col-span-2 sm:col-span-4">
+                  <CampoDetalhe label="Endereço">
+                    {aberta.endereco}
+                    {aberta.telefone ? ` · Tel. ${aberta.telefone}` : ""}
+                  </CampoDetalhe>
+                </div>
+                <CampoDetalhe label="Representante">{aberta.representante}</CampoDetalhe>
+                <CampoDetalhe label="Pedido">{aberta.pedidos}</CampoDetalhe>
+                <CampoDetalhe label="NF de origem (devolução)">{aberta.nfOrigem}</CampoDetalhe>
+                <CampoDetalhe label="Valor total">{brl2(aberta.valorTotal)}</CampoDetalhe>
+                <CampoDetalhe label="Chave de acesso">
+                  <span className="break-all font-mono text-[11px]">{aberta.chave}</span>
+                </CampoDetalhe>
+              </div>
+            ) : null
+          }
+        />
+      </div>
+    </PageGuard>
+  );
+}
