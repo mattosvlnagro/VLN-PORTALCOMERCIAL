@@ -9,6 +9,8 @@ const ACESSO_LOCAL: AccessInfo = {
   isAdmin: true,
   isCarrier: false,
   pages: [...PAGE_KEYS, "acessos"],
+  editPages: [...PAGE_KEYS],
+  perfil: "Administrador (modo local)",
   userId: "local",
 };
 

@@ -17,9 +17,8 @@ export async function garanteAcessoWk(pagina?: PageKey): Promise<void> {
   if (semLoginServidor()) return;
 
   const url =
-    process.env["SUPABASE_URL"] || import.meta.env["VITE_SUPABASE_URL"] || PUBLIC_SUPABASE_URL;
+    import.meta.env["VITE_SUPABASE_URL"] || PUBLIC_SUPABASE_URL;
   const chave =
-    process.env["SUPABASE_PUBLISHABLE_KEY"] ||
     import.meta.env["VITE_SUPABASE_PUBLISHABLE_KEY"] ||
     PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   const auth = getRequest()?.headers.get("authorization") ?? "";

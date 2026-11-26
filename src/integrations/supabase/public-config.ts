@@ -1,5 +1,5 @@
-// Valores PÚBLICOS do projeto Supabase (os mesmos que o navegador já recebe).
-// Usados só quando o .env não define VITE_SUPABASE_URL / VITE_SUPABASE_PUBLISHABLE_KEY,
-// para o "npm run dev" local funcionar. Nunca coloque aqui a chave service_role/secret.
-export const PUBLIC_SUPABASE_URL = "https://atcgzlcbndndmxfdspgh.supabase.co";
-export const PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_8sCuax4w6eWszuUoICyNVQ_Svzh2vRb";
+// Valores PÚBLICOS do projeto Supabase usado para login e controle de acesso
+// (os mesmos que o navegador recebe). Podem ser trocados por VITE_SUPABASE_URL /
+// VITE_SUPABASE_PUBLISHABLE_KEY no .env. Nunca coloque aqui a chave secreta (service_role).
+export const PUBLIC_SUPABASE_URL = "https://tlpjqerpagqvsjakahoo.supabase.co";
+export const PUBLIC_SUPABASE_PUBLISHABLE_KEY = "sb_publishable_o6cIOVbmfBOh-ikG3q0rgw_XCTD2qSB";

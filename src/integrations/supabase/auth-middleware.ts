@@ -37,9 +37,8 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
     
     // Em produção vêm do ambiente do servidor; no "npm run dev" local vêm do .env (VITE_*).
     const SUPABASE_URL =
-      process.env['SUPABASE_URL'] || import.meta.env['VITE_SUPABASE_URL'] || PUBLIC_SUPABASE_URL;
+      import.meta.env['VITE_SUPABASE_URL'] || PUBLIC_SUPABASE_URL;
     const SUPABASE_PUBLISHABLE_KEY =
-      process.env['SUPABASE_PUBLISHABLE_KEY'] ||
       import.meta.env['VITE_SUPABASE_PUBLISHABLE_KEY'] ||
       PUBLIC_SUPABASE_PUBLISHABLE_KEY;
 
