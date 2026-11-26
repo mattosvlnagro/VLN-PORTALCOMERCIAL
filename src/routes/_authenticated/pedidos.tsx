@@ -21,7 +21,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { mesesDoPeriodo } from "@/lib/periodo";
-import { listarPedidosWk } from "@/lib/pedidos.functions";
+import { listarPedidosWk, notasDoPedidoWk, type NotaDoPedido } from "@/lib/pedidos.functions";
 import { CampoDetalhe, DetalheWk } from "@/components/detalhe-wk";
 import type { PedidoLinha } from "@/lib/pedidos.server";
 
@@ -673,6 +673,9 @@ function DetalhePedido({ p, onFechar }: { p: PedidoLinha | null; onFechar: () =>
           <CampoDetalhe label="Valor do pedido">{brl2(p.valorTotal)}</CampoDetalhe>
           <CampoDetalhe label="Faturado">{brl2(p.valorFaturado)}</CampoDetalhe>
           <CampoDetalhe label="A faturar">{brl2(p.valorPendente)}</CampoDetalhe>
+          <div className="col-span-2 sm:col-span-4">
+            <NotasDoPedido p={p} />
+          </div>
         </div>
       }
       itens={
@@ -722,5 +725,110 @@ function DetalhePedido({ p, onFechar }: { p: PedidoLinha | null; onFechar: () =>
         </div>
       }
     />
+  );
+}
+
+/** Notas fiscais emitidas com este pedido (procuradas do mês da emissão até hoje). */
+function NotasDoPedido({ p }: { p: PedidoLinha }) {
+  const [progresso, setProgresso] = useState("");
+  const temFaturamento = p.valorFaturado > 0 || /fatur|atend/i.test(p.situacao);
+  const q = useQuery({
+    queryKey: ["notas-do-pedido", p.numero],
+    enabled: temFaturamento && Boolean(p.emissao),
+    retry: false,
+    staleTime: 30 * 60 * 1000,
+    queryFn: async () => {
+      const hoje = new Date();
+      const h = `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, "0")}-${String(hoje.getDate()).padStart(2, "0")}`;
+      const meses = mesesDoPeriodo(`${p.emissao!.slice(0, 7)}-01`, h).slice(0, 7);
+      const out: NotaDoPedido[] = [];
+      for (const [i, [a, b]] of meses.entries()) {
+        setProgresso(`mês ${i + 1} de ${meses.length}`);
+        out.push(...(await notasDoPedidoWk({ data: { numero: p.numero, inicio: a, fim: b } })));
+      }
+      setProgresso("");
+      return out.sort((x, y) => (x.data ?? "").localeCompare(y.data ?? ""));
+    },
+  });
+  const notas = q.data ?? [];
+  const validas = notas.filter((n) => !n.cancelada && n.tipo === "Saída");
+  return (
+    <div className="rounded-xl border">
+      <div className="flex items-center justify-between bg-secondary/60 px-3 py-2 text-xs font-semibold">
+        <span>Notas fiscais deste pedido</span>
+        {validas.length ? (
+          <span className="tabular-nums">
+            {validas.length} NF · {n2(validas.reduce((s, n) => s + n.pesoLiquido, 0) / 1000)} t ·{" "}
+            {brl2(validas.reduce((s, n) => s + n.valorTotal, 0))}
+          </span>
+        ) : null}
+      </div>
+      {!temFaturamento ? (
+        <p className="px-3 py-2 text-xs text-muted-foreground">Pedido ainda sem faturamento.</p>
+      ) : q.isLoading ? (
+        <p className="px-3 py-2 text-xs text-muted-foreground">
+          Procurando as notas no WK…{progresso ? ` (${progresso})` : ""}
+        </p>
+      ) : q.error ? (
+        <p className="px-3 py-2 text-xs text-[#B3261E]">
+          Não foi possível ler as notas: {q.error instanceof Error ? q.error.message : ""}
+        </p>
+      ) : !notas.length ? (
+        <p className="px-3 py-2 text-xs text-muted-foreground">
+          Nenhuma nota encontrada com este pedido.
+        </p>
+      ) : (
+        <div className="overflow-x-auto">
+          <table className="w-full text-xs">
+            <thead>
+              <tr className="text-left text-muted-foreground">
+                <th className="px-3 py-1.5">NF</th>
+                <th className="px-3 py-1.5">Emissão</th>
+                <th className="px-3 py-1.5">Situação</th>
+                <th className="px-3 py-1.5">CFOP</th>
+                <th className="px-3 py-1.5">Produtos</th>
+                <th className="px-3 py-1.5 text-right">Peso líq. (kg)</th>
+                <th className="px-3 py-1.5 text-right">Valor</th>
+              </tr>
+            </thead>
+            <tbody>
+              {notas.map((n) => (
+                <tr
+                  key={n.id}
+                  className={
+                    "border-t " + (n.cancelada ? "text-muted-foreground line-through" : "")
+                  }
+                >
+                  <td className="px-3 py-1.5 font-medium">
+                    {n.nf ?? "—"}
+                    {n.serie ? <span className="text-muted-foreground"> /{n.serie}</span> : null}
+                  </td>
+                  <td className="px-3 py-1.5">{dataBR(n.data)}</td>
+                  <td className="px-3 py-1.5">
+                    <Selo
+                      tom={n.cancelada ? "alerta" : n.situacao === "Autorizada" ? "bom" : "aviso"}
+                    >
+                      {n.situacao}
+                    </Selo>
+                    {n.tipo !== "Saída" ? ` · ${n.tipo}` : ""}
+                  </td>
+                  <td className="px-3 py-1.5">{n.cfop}</td>
+                  <td className="px-3 py-1.5">
+                    {n.itens
+                      .map(
+                        (i) =>
+                          `${i.produto} (${n2(i.quantidade)}${i.unidade ? " " + i.unidade : ""})`,
+                      )
+                      .join("; ")}
+                  </td>
+                  <td className="px-3 py-1.5 text-right tabular-nums">{n0(n.pesoLiquido)}</td>
+                  <td className="px-3 py-1.5 text-right tabular-nums">{brl2(n.valorTotal)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
+    </div>
   );
 }

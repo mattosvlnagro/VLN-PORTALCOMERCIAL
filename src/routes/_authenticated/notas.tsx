@@ -114,8 +114,23 @@ function Pagina() {
   const [uf, setUf] = useState("");
   const [municipio, setMunicipio] = useState("");
   const [busca, setBusca] = useState("");
+  const [categoria, setCategoria] = useState("");
+  const [soDevolucao, setSoDevolucao] = useState(false);
+  const [transportadora, setTransportadora] = useState("");
+  const [motorista, setMotorista] = useState("");
   // os campos acima são o rascunho; a tela só muda ao clicar em "Filtrar"
-  const rascunhoFiltro = { tipo, situacao, finalidade, uf, municipio, busca };
+  const rascunhoFiltro = {
+    tipo,
+    situacao,
+    finalidade,
+    uf,
+    municipio,
+    busca,
+    categoria,
+    soDevolucao,
+    transportadora,
+    motorista,
+  };
   const [filtro, setFiltro] = useState(rascunhoFiltro);
   const alterado = JSON.stringify(rascunhoFiltro) !== JSON.stringify(filtro);
   const aplicarFiltro = () => {
@@ -123,13 +138,28 @@ function Pagina() {
     setPage(0);
   };
   const limparFiltro = () => {
-    const vazio = { tipo: "", situacao: "", finalidade: "", uf: "", municipio: "", busca: "" };
+    const vazio = {
+      tipo: "",
+      situacao: "",
+      finalidade: "",
+      uf: "",
+      municipio: "",
+      busca: "",
+      categoria: "",
+      soDevolucao: false,
+      transportadora: "",
+      motorista: "",
+    };
     setTipo("");
     setSituacao("");
     setFinalidade("");
     setUf("");
     setMunicipio("");
     setBusca("");
+    setCategoria("");
+    setSoDevolucao(false);
+    setTransportadora("");
+    setMotorista("");
     setFiltro(vazio);
     setPage(0);
   };
@@ -141,6 +171,22 @@ function Pagina() {
     const c: Record<string, number> = {};
     for (const n of lidas) c[n.grupo] = (c[n.grupo] ?? 0) + 1;
     return c;
+  }, [lidas]);
+
+  // notas de devolução (de venda) lidas no período, por NF de venda devolvida
+  const devolucaoDaNf = useMemo(() => {
+    const m = new Map<number, string[]>();
+    for (const n of lidas) {
+      if (n.grupo !== "devolucoes" || n.tipoDevolucao !== "Devolução de venda" || n.cancelada)
+        continue;
+      for (const o of n.nfOrigem.split(",").map((x) => Number(x.trim()))) {
+        if (!(o > 0)) continue;
+        const l = m.get(o) ?? [];
+        if (n.nf && !l.includes(String(n.nf))) l.push(String(n.nf));
+        m.set(o, l);
+      }
+    }
+    return m;
   }, [lidas]);
 
   // Devoluções: dados da nota de venda devolvida (lidos do WK pelo número da NF de origem)
@@ -180,7 +226,12 @@ function Pagina() {
       lidas
         .filter((n) => n.grupo === grupo)
         .map((n) => {
-          if (grupo !== "devolucoes") return n;
+          if (grupo !== "devolucoes")
+            return {
+              ...n,
+              nfsDevolucao:
+                n.tipo === "Saída" && n.nf ? (devolucaoDaNf.get(n.nf) ?? []).join(", ") : "",
+            };
           const o = devolvidas.data?.[Number(n.nfOrigem.split(",")[0])];
           const dias =
             o?.data && n.data
@@ -194,7 +245,7 @@ function Pagina() {
             devDias: dias,
           };
         }),
-    [lidas, grupo, devolvidas.data],
+    [lidas, grupo, devolvidas.data, devolucaoDaNf],
   );
   const opcoes = useMemo(() => {
     const u = (k: keyof NotaLinha) =>
@@ -208,7 +259,15 @@ function Pagina() {
           .filter(Boolean),
       ),
     ].sort((a, b) => a.localeCompare(b, "pt-BR"));
-    return { situacao: u("situacao"), finalidade: u("finalidade"), uf: u("uf"), municipios };
+    return {
+      situacao: u("situacao"),
+      finalidade: u("finalidade"),
+      uf: u("uf"),
+      municipios,
+      categoria: u("categoria"),
+      transportadora: u("transportadora"),
+      motorista: u("motorista"),
+    };
   }, [todas, uf]);
 
   const filtradas = useMemo(() => {
@@ -220,6 +279,14 @@ function Pagina() {
         (!filtro.finalidade || n.finalidade === filtro.finalidade) &&
         (!filtro.uf || n.uf === filtro.uf) &&
         (!filtro.municipio || n.municipio === filtro.municipio) &&
+        (!filtro.categoria ||
+          (filtro.categoria === "-" ? !n.categoria : n.categoria === filtro.categoria)) &&
+        (!filtro.transportadora || n.transportadora === filtro.transportadora) &&
+        (!filtro.motorista || n.motorista === filtro.motorista) &&
+        (!filtro.soDevolucao ||
+          (grupo === "devolucoes"
+            ? true
+            : Boolean((n as { nfsDevolucao?: string }).nfsDevolucao))) &&
         (!b ||
           [
             n.nf,
@@ -234,6 +301,9 @@ function Pagina() {
             n.representante,
             n.pedidos,
             n.chave,
+            n.transportadora,
+            n.motorista,
+            n.placas,
           ]
             .join(" ")
             .toLowerCase()
@@ -296,6 +366,18 @@ function Pagina() {
     { key: "cfop", label: "CFOP", sort: true },
     { key: "representante", label: "Representante", sort: true },
     { key: "pedidos", label: "Pedido" },
+    { key: "categoria", label: "Categoria", sort: true },
+    ...(grupo !== "devolucoes"
+      ? ([
+          {
+            key: "nfsDevolucao",
+            label: "NF de devolução",
+            sort: true,
+            render: (r) =>
+              r["nfsDevolucao"] ? <Selo tom="alerta">{String(r["nfsDevolucao"])}</Selo> : "",
+          },
+        ] as Coluna[])
+      : []),
     ...(grupo === "devolucoes"
       ? ([
           {
@@ -343,7 +425,9 @@ function Pagina() {
         ] as Coluna[])
       : []),
     { key: "historico", label: "Histórico", className: "min-w-[220px]" },
-    { key: "transportadora", label: "Transportadora", sort: true },
+    { key: "transportadora", label: "Transportadora", sort: true, className: "min-w-[180px]" },
+    { key: "motorista", label: "Motorista", sort: true, className: "min-w-[180px]" },
+    { key: "placas", label: "Placas" },
     { key: "fretePorConta", label: "Frete" },
     {
       key: "pesoLiquido",
@@ -597,6 +681,47 @@ function Pagina() {
                 <option key={o}>{o}</option>
               ))}
             </select>
+            <select
+              className={SELECT}
+              value={categoria}
+              onChange={(e) => setCategoria(e.target.value)}
+            >
+              <option value="">Todas as categorias</option>
+              {opcoes.categoria.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+              <option value="-">Sem categoria</option>
+            </select>
+            <select
+              className={`${SELECT} max-w-[240px]`}
+              value={transportadora}
+              onChange={(e) => setTransportadora(e.target.value)}
+            >
+              <option value="">Todas as transportadoras</option>
+              {opcoes.transportadora.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
+            <select
+              className={`${SELECT} max-w-[240px]`}
+              value={motorista}
+              onChange={(e) => setMotorista(e.target.value)}
+            >
+              <option value="">Todos os motoristas</option>
+              {opcoes.motorista.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
+            {grupo !== "devolucoes" ? (
+              <label className="flex h-9 items-center gap-2 rounded-md border px-3 text-sm">
+                <input
+                  type="checkbox"
+                  checked={soDevolucao}
+                  onChange={(e) => setSoDevolucao(e.target.checked)}
+                />
+                Só com devolução
+              </label>
+            ) : null}
             <Button onClick={aplicarFiltro} variant={alterado ? "default" : "outline"}>
               Filtrar
             </Button>
@@ -673,6 +798,10 @@ function Pagina() {
                 <CampoDetalhe label="Emitida por">
                   {aberta.emitidaPor}
                   {aberta.dataEntrada ? ` · lançada em ${dataBR(aberta.dataEntrada)}` : ""}
+                </CampoDetalhe>
+                <CampoDetalhe label="Transportadora">{aberta.transportadora}</CampoDetalhe>
+                <CampoDetalhe label="Motorista">
+                  {[aberta.motorista, aberta.placas].filter(Boolean).join(" · ")}
                 </CampoDetalhe>
                 <CampoDetalhe label="Valor total">{brl2(aberta.valorTotal)}</CampoDetalhe>
                 <CampoDetalhe label="Chave de acesso">

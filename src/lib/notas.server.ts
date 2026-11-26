@@ -11,6 +11,7 @@ import { wkGet, wkQuery } from "./wk.server";
 import {
   clienteWk,
   produtoWk,
+  transportadoraWk,
   representanteWk,
   enderecoTexto,
   enderecoWk,
@@ -41,7 +42,11 @@ interface NfApi {
     valorTotalNotaFiscal?: number;
     valorLiquidoNotaFiscal?: number;
   } | null;
-  transporte?: { fretePorConta?: string; idTransportadora?: string } | null;
+  transporte?: {
+    fretePorConta?: string;
+    idTransportadora?: string;
+    veiculos?: { placaVeiculo?: string | null }[] | null;
+  } | null;
   nfe?: { chaveAcesso?: string; status?: string } | null;
   historico?: { complementos?: string[] | null } | null;
   complemento?: { informacoesAdicionais?: { observacao?: string }[] | null } | null;
@@ -131,6 +136,11 @@ export interface NotaLinha {
   chave: string;
   /** "Vila Nova" (nota própria) ou "Cliente" (nota emitida por terceiro, lançada na entrada) */
   emitidaPor: string;
+  /** Granel ou Gordura (pela espécie dos volumes); vazio quando a nota não informa */
+  categoria: string;
+  motorista: string;
+  /** placas do cavalo e da carreta */
+  placas: string;
   dataEntrada: string | null;
   /** origem do registro no WK: nota fiscal ou lançamento de entrada (devolução de terceiro) */
   origem: "nota" | "entrada";
@@ -219,6 +229,92 @@ export async function porIds<T extends { id: string }>(
   return out;
 }
 
+/* ------------------------------ transporte ------------------------------ */
+
+/** "MOTORISTA: FULANO / CAVALO: ABC-1234 / CARRETA: XYZ-9876" nas informações adicionais. */
+function motoristaDasObs(
+  infos?: { observacao?: string }[] | null,
+  veiculos?: { placaVeiculo?: string | null }[] | null,
+): { motorista: string; placas: string } {
+  const texto = (infos ?? []).map((x) => x.observacao ?? "").join("\n");
+  const campo = (rotulo: string) =>
+    new RegExp(`${rotulo}\\s*:\\s*([^\\r\\n]+)`, "i").exec(texto)?.[1]?.trim() ?? "";
+  const motorista = campo("MOTORISTA").replace(/\s+/g, " ");
+  const placas = [
+    ...(veiculos ?? []).map((v) => v.placaVeiculo ?? ""),
+    campo("CAVALO") || campo("PLACA"),
+    campo("CARRETA"),
+  ]
+    .map((x) => x.trim())
+    .filter(Boolean);
+  return { motorista, placas: [...new Set(placas)].join(" / ") };
+}
+
+/** Espécie dos volumes: GRANEL → Granel; caixas e baldes → Gordura. */
+function categoriaEspecie(especie?: string | null): string {
+  const e = (especie ?? "").toUpperCase();
+  if (e.includes("GRANEL")) return "Granel";
+  if (/CAIXA|BALDE|FARDO|UNID/.test(e)) return "Gordura";
+  return "";
+}
+
+/* ------------------------------ itens das notas ------------------------------ */
+
+function mapItens(itens: NfApi["itens"]): ItemNota[] {
+  return (itens ?? []).map((i): ItemNota => {
+    const id = i.produtoServico?.id ?? "";
+    const p = produtoWk(id);
+    const q = i.quantidadeVenda ?? 0;
+    return {
+      produtoId: id,
+      codigo: p?.codigo ?? "",
+      produto: p?.descricao || i.complemento || (id ? `Produto ${id}` : ""),
+      unidade: p?.unidade ?? "",
+      cfop: naturezaWk(i.idNaturezaOperacao)?.cfop ?? "",
+      quantidade: q,
+      valorTotal: i.valorTotal ?? 0,
+      pesoLiquido: (i.pesoLiquidoUnitario ?? 0) * q,
+    };
+  });
+}
+
+const cacheItens = new Map<string, { ate: number; v: Map<string, ItemNota[]> }>();
+
+/** Itens das notas de saída de um intervalo curto (os itens deixam a leitura pesada). */
+export async function itensDoIntervalo(
+  inicio: string,
+  fim: string,
+): Promise<Map<string, ItemNota[]>> {
+  const chave = `${inicio}|${fim}`;
+  const c = cacheItens.get(chave);
+  if (c && c.ate > Date.now()) return c.v;
+  const r = await wkGet<Record<string, unknown>[]>(
+    `/api/comercial/v1/nota-fiscal${wkQuery({
+      DataEmissaoInicial: inicio,
+      DataEmissaoFinal: fim,
+      Tipos: "Saida",
+      Fields: ["Id", "Itens"],
+    })}`,
+  );
+  const v = new Map<string, ItemNota[]>();
+  for (const x of r.dados ?? []) {
+    const n = camel<NfApi>(x);
+    if (n?.id) v.set(n.id, mapItens(n.itens));
+  }
+  cacheItens.set(chave, { ate: Date.now() + 10 * 60 * 1000, v });
+  return v;
+}
+
+/** Itens de uma nota (leitura da nota completa). */
+export async function itensDaNota(id: string): Promise<ItemNota[]> {
+  if (!/^\d+$/.test(id)) return [];
+  const r = await wkGet<Record<string, unknown> | Record<string, unknown>[]>(
+    `/api/comercial/v1/nota-fiscal/${id}`,
+  );
+  const b = Array.isArray(r.dados) ? r.dados[0] : r.dados;
+  return b ? mapItens(camel<NfApi>(b).itens) : [];
+}
+
 /* ------------------------------ notas do período ------------------------------ */
 
 // Fields vai repetido na URL (Fields=Id&Fields=Numero...): só o necessário, a nota completa é grande
@@ -243,7 +339,6 @@ const CAMPOS_NF = [
   "Complemento",
   "Volume",
   "NfsReferidas",
-  "Itens",
 ];
 
 let fieldsAceito = true; // se o WK recusar o Fields, buscamos a nota completa
@@ -448,7 +543,11 @@ export async function buscarNotas(
           };
         })(),
         representante: [...new Set(rep.length ? rep : repObs)].join(", "),
-        transportadora: nome(transp.get(n.transporte?.idTransportadora ?? "")),
+        transportadora:
+          nome(transp.get(n.transporte?.idTransportadora ?? "")) ||
+          transportadoraWk(n.transporte?.idTransportadora),
+        ...motoristaDasObs(n.complemento?.informacoesAdicionais, n.transporte?.veiculos),
+        categoria: categoriaEspecie(n.volume?.especie),
         fretePorConta:
           FRETE[n.transporte?.fretePorConta ?? ""] ?? n.transporte?.fretePorConta ?? "",
         pedidos: (n.pedidos ?? [])
@@ -465,21 +564,7 @@ export async function buscarNotas(
         emitidaPor: "Vila Nova",
         dataEntrada: null,
         origem: "nota",
-        itens: (n.itens ?? []).map((i): ItemNota => {
-          const id = i.produtoServico?.id ?? "";
-          const p = produtoWk(id);
-          const q = i.quantidadeVenda ?? 0;
-          return {
-            produtoId: id,
-            codigo: p?.codigo ?? "",
-            produto: p?.descricao || i.complemento || (id ? `Produto ${id}` : ""),
-            unidade: p?.unidade ?? "",
-            cfop: naturezaWk(i.idNaturezaOperacao)?.cfop ?? "",
-            quantidade: q,
-            valorTotal: i.valorTotal ?? 0,
-            pesoLiquido: (i.pesoLiquidoUnitario ?? 0) * q,
-          };
-        }),
+        itens: mapItens(n.itens),
       };
     })
     .sort((a, b) => (b.data ?? "").localeCompare(a.data ?? "") || (b.nf ?? 0) - (a.nf ?? 0));
@@ -603,6 +688,9 @@ export async function buscarDevolucoesTerceiros(inicio: string, fim: string): Pr
         pesoLiquido: 0,
         pesoBruto: 0,
         especie: "",
+        categoria: "",
+        motorista: "",
+        placas: "",
         historico: hist.slice(1).join(" — "),
         nfOrigem: nfsDev.join(", "),
         chave,

@@ -89,6 +89,10 @@ type GrupoAba = "todos" | "Granel" | "Gordura" | "Outros";
 interface Linha extends VendaLinha {
   repComissao: string;
   devolvida: boolean;
+  /** números das notas de devolução desta NF de venda */
+  nfsDevolucao: string;
+  /** quantidade em unidades (gordura: caixas, baldes...) */
+  unidades: number;
   devolucao: number; // R$ rateado no item
   toneladas: number; // líquido de devoluções
   receitaLiquida: number;
@@ -113,13 +117,22 @@ function calcular(vendas: VendaLinha[], devolucoes: DevolucaoVenda[]): Linha[] {
     t.kg += v.kg;
     vendaNf.set(v.nf, t);
   }
-  const devNf = new Map<number, { valor: number; kg: number | null; ids: Set<string> }>();
+  const devNf = new Map<
+    number,
+    { valor: number; kg: number | null; ids: Set<string>; nfs: Set<string> }
+  >();
   for (const d of devolucoes)
     for (const nf of d.nfsOrigem) {
       if (!vendaNf.has(nf)) continue;
-      const t = devNf.get(nf) ?? { valor: 0, kg: 0, ids: new Set<string>() };
+      const t = devNf.get(nf) ?? {
+        valor: 0,
+        kg: 0,
+        ids: new Set<string>(),
+        nfs: new Set<string>(),
+      };
       if (t.ids.has(d.id)) continue; // cada nota de devolução conta uma vez
       t.ids.add(d.id);
+      if (d.nf) t.nfs.add(String(d.nf));
       t.valor += d.valor;
       // sem itens na devolução (emitida pelo cliente): kg proporcional ao valor
       const kgD = d.kg ?? (d.valor / (vendaNf.get(nf)!.valor || 1)) * vendaNf.get(nf)!.kg;
@@ -140,6 +153,8 @@ function calcular(vendas: VendaLinha[], devolucoes: DevolucaoVenda[]): Linha[] {
       ...v,
       repComissao: rep,
       devolvida: Boolean(dev),
+      nfsDevolucao: dev ? [...dev.nfs].join(", ") : "",
+      unidades: v.categoria === "Gordura" ? v.quantidade : 0,
       devolucao,
       toneladas,
       receitaLiquida,
@@ -177,23 +192,40 @@ function Pagina() {
               fimDev,
             )
           : [];
+      // cada mês de venda em partes de até 7 dias (os itens das notas são uma leitura pesada)
+      const partes = (m: [string, string]): [string, string][] => {
+        const out: [string, string][] = [];
+        let d = new Date(`${m[0]}T12:00:00`);
+        while (iso(d) <= m[1]) {
+          const f = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 6, 12);
+          const fim = iso(f) < m[1] ? iso(f) : m[1];
+          out.push([iso(d), fim]);
+          d = new Date(f.getFullYear(), f.getMonth(), f.getDate() + 1, 12);
+        }
+        return out;
+      };
       const todos = [
-        ...mesesVenda.map((m) => ({ m, venda: true })),
-        ...mesesDev.map((m) => ({ m, venda: false })),
+        ...mesesVenda.flatMap((m) =>
+          partes(m).map((parte) => ({ m, venda: true, parte: parte as [string, string] | null })),
+        ),
+        ...mesesDev.map((m) => ({ m, venda: false, parte: null as [string, string] | null })),
       ];
+      const totalVenda = todos.filter((t) => t.venda).length;
       const vendas = new Map<string, VendaLinha>();
       const devolucoes = new Map<string, DevolucaoVenda>();
       const avisos = new Set<string>();
       const atualizar = atualizarAgora.current;
       atualizarAgora.current = false;
       let lidoEm = "";
-      for (const [i, { m, venda }] of todos.entries()) {
+      for (const [i, { m, venda, parte }] of todos.entries()) {
         setProgresso(
           venda
-            ? `mês ${i + 1} de ${mesesVenda.length}`
-            : `devoluções ${i + 1 - mesesVenda.length} de ${mesesDev.length}`,
+            ? `parte ${i + 1} de ${totalVenda}`
+            : `devoluções ${i + 1 - totalVenda} de ${mesesDev.length}`,
         );
-        const r = await faturamentoMesWk({ data: { inicio: m[0], fim: m[1], atualizar } });
+        const r = await faturamentoMesWk({
+          data: { inicio: m[0], fim: m[1], atualizar, ...(parte ? { parte } : {}) },
+        });
         if (venda) for (const x of r.vendas) vendas.set(x.id, x);
         for (const d of r.devolucoes) devolucoes.set(d.id, d);
         r.avisos.forEach((v) => avisos.add(v));
@@ -217,7 +249,9 @@ function Pagina() {
   const [rep, setRep] = useState("");
   const [uf, setUf] = useState("");
   const [busca, setBusca] = useState("");
-  const rascunhoFiltro = { resumo, cliente, rep, uf, busca };
+  const [categoria, setCategoria] = useState("");
+  const [soDevolucao, setSoDevolucao] = useState(false);
+  const rascunhoFiltro = { resumo, cliente, rep, uf, busca, categoria, soDevolucao };
   const [filtro, setFiltro] = useState(rascunhoFiltro);
   const alterado = JSON.stringify(rascunhoFiltro) !== JSON.stringify(filtro);
   const aplicarFiltro = () => {
@@ -230,7 +264,17 @@ function Pagina() {
     setRep("");
     setUf("");
     setBusca("");
-    setFiltro({ resumo: "", cliente: "", rep: "", uf: "", busca: "" });
+    setCategoria("");
+    setSoDevolucao(false);
+    setFiltro({
+      resumo: "",
+      cliente: "",
+      rep: "",
+      uf: "",
+      busca: "",
+      categoria: "",
+      soDevolucao: false,
+    });
     setPage(0);
   };
 
@@ -253,6 +297,7 @@ function Pagina() {
       cliente: u((l) => l.cliente),
       rep: u((l) => l.repComissao),
       uf: u((l) => l.uf),
+      categoria: u((l) => l.categoria),
     };
   }, [daAba]);
 
@@ -264,6 +309,8 @@ function Pagina() {
         (!filtro.cliente || l.cliente === filtro.cliente) &&
         (!filtro.rep || l.repComissao === filtro.rep) &&
         (!filtro.uf || l.uf === filtro.uf) &&
+        (!filtro.categoria || l.categoria === filtro.categoria) &&
+        (!filtro.soDevolucao || l.devolvida) &&
         (!b ||
           [l.nf, l.cliente, l.cnpj, l.produto, l.resumo, l.repComissao, l.pedidos, l.cfop]
             .join(" ")
@@ -279,12 +326,14 @@ function Pagina() {
     const liq = bruta - dev;
     const ton = s((l) => l.toneladas);
     const com = s((l) => l.comissao);
+    const un = s((l) => l.unidades);
     return {
       bruta,
       dev,
       liq,
       ton,
       com,
+      un,
       pm: ton ? liq / ton : 0,
       nfs: new Set(filtradas.map((l) => l.nf)).size,
       clientes: new Set(filtradas.map((l) => l.clienteCodigo || l.cliente)).size,
@@ -327,8 +376,26 @@ function Pagina() {
       key: "devolvida",
       label: "Devolução",
       sort: true,
-      render: (r) => (r["devolvida"] ? <Selo tom="alerta">Devolução realizada</Selo> : ""),
+      render: (r) =>
+        r["devolvida"] ? (
+          <Selo tom="alerta">
+            Devolução realizada{r["nfsDevolucao"] ? ` · NF ${String(r["nfsDevolucao"])}` : ""}
+          </Selo>
+        ) : (
+          ""
+        ),
     },
+    ...(aba === "Gordura" || aba === "todos"
+      ? ([
+          {
+            key: "unidades",
+            label: "Unidades",
+            sort: true,
+            align: "right",
+            render: (r) => (Number(r["unidades"]) ? n0(r["unidades"]) : "—"),
+          },
+        ] as Coluna[])
+      : []),
     {
       key: "toneladas",
       label: "Toneladas",
@@ -381,7 +448,9 @@ function Pagina() {
   ];
 
   function exportarCsv() {
-    const cab = colunas.map((c) => c.label).concat("Pedido", "Quantidade", "Unidade");
+    const cab = colunas
+      .map((c) => c.label)
+      .concat("NF de devolução", "Pedido", "Quantidade", "Unidade");
     const num = (v: number, d = 2) =>
       v.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
     const linhas = ordenadas.map((l) =>
@@ -390,11 +459,12 @@ function Pagina() {
           const v = l[c.key as keyof Linha];
           if (c.key === "data") return dataBR(v);
           if (c.key === "devolvida") return v ? "Devolução realizada" : "";
+          if (c.key === "unidades") return v ? num(Number(v), 0) : "";
           if (c.key === "pctComissao") return num(Number(v) * 100, 0) + "%";
           if (typeof v === "number") return num(v);
           return String(v ?? "");
         })
-        .concat(l.pedidos, num(l.quantidade, 3), l.unidade),
+        .concat(l.nfsDevolucao, l.pedidos, num(l.quantidade, 3), l.unidade),
     );
     const csv = [cab, ...linhas]
       .map((l) => l.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(";"))
@@ -535,6 +605,13 @@ function Pagina() {
             hint="bruta − devoluções"
           />
           <Kpi label="Volume" value={v(`${n0(tot.ton)} t`)} hint="líquido de devoluções" />
+          {aba === "Gordura" || aba === "todos" ? (
+            <Kpi
+              label="Gordura em unidades"
+              value={v(`${n0(tot.un)} un`)}
+              hint="caixas, baldes e fardos vendidos"
+            />
+          ) : null}
           <Kpi
             label="Preço médio"
             value={v(`${brl2(tot.pm)}/t`)}
@@ -597,6 +674,24 @@ function Pagina() {
                 <option key={o}>{o}</option>
               ))}
             </select>
+            <select
+              className={SELECT}
+              value={categoria}
+              onChange={(e) => setCategoria(e.target.value)}
+            >
+              <option value="">Todas as categorias</option>
+              {opcoes.categoria.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
+            <label className="flex h-9 items-center gap-2 rounded-md border px-3 text-sm">
+              <input
+                type="checkbox"
+                checked={soDevolucao}
+                onChange={(e) => setSoDevolucao(e.target.checked)}
+              />
+              Só com devolução
+            </label>
             <Button onClick={aplicarFiltro} variant={alterado ? "default" : "outline"}>
               Filtrar
             </Button>
@@ -635,6 +730,11 @@ function Pagina() {
               <span>
                 Toneladas <b>{n2(tot.ton)}</b>
               </span>
+              {tot.un ? (
+                <span>
+                  Unidades (gordura) <b>{n0(tot.un)}</b>
+                </span>
+              ) : null}
               <span>
                 Receita bruta <b>{brl2(tot.bruta)}</b>
               </span>
@@ -671,12 +771,15 @@ function Pagina() {
                 <CampoDetalhe label="Pedido">{aberta.pedidos}</CampoDetalhe>
                 <CampoDetalhe label="Produto">
                   {aberta.resumo} · {n2(aberta.toneladas)} t
+                  {aberta.unidades ? ` · ${n0(aberta.unidades)} un` : ""}
                 </CampoDetalhe>
                 <CampoDetalhe label="Receita líquida do item">
                   {brl2(aberta.receitaLiquida)}
                 </CampoDetalhe>
                 <CampoDetalhe label="Devolução">
-                  {aberta.devolvida ? brl2(aberta.devolucao) : "—"}
+                  {aberta.devolvida
+                    ? `${brl2(aberta.devolucao)}${aberta.nfsDevolucao ? ` · NF ${aberta.nfsDevolucao}` : ""}`
+                    : "—"}
                 </CampoDetalhe>
                 <CampoDetalhe label="Comissão">
                   {pct(aberta.pctComissao, 0)} · {brl2(aberta.comissao)}

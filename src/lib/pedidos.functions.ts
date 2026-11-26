@@ -36,3 +36,71 @@ export const listarPedidosWk = createServerFn({ method: "POST" })
     cache.set(chave, { ate: Date.now() + CINCO_MIN, dados: pedidos, avisos, lidoEm });
     return { pedidos, avisos, lidoEm };
   });
+
+export interface NotaDoPedido {
+  id: string;
+  nf: number | null;
+  serie: string;
+  data: string | null;
+  tipo: string;
+  finalidade: string;
+  situacao: string;
+  cancelada: boolean;
+  cfop: string;
+  natureza: string;
+  pesoLiquido: number;
+  valorTotal: number;
+  itens: { produto: string; unidade: string; quantidade: number; valorTotal: number }[];
+}
+
+/** Notas fiscais de um mês que citam o pedido (o pedido vem na própria nota). */
+export const notasDoPedidoWk = createServerFn({ method: "POST" })
+  .inputValidator((input: { numero: string; inicio: string; fim: string }) => {
+    const numero = String(input?.numero ?? "").trim();
+    const inicio = String(input?.inicio ?? "");
+    const fim = String(input?.fim ?? "");
+    if (!numero) throw new Error("Informe o pedido.");
+    if (!DATA.test(inicio) || !DATA.test(fim) || inicio > fim) throw new Error("Período inválido.");
+    if ((Date.parse(fim) - Date.parse(inicio)) / 86_400_000 > 31)
+      throw new Error("Consulte um mês por vez.");
+    return { numero, inicio, fim };
+  })
+  .handler(async ({ data }) => {
+    const { garanteAcessoWk } = await import("./wk-acesso.server");
+    await garanteAcessoWk("wk_pedidos");
+    const { notasDoPeriodo } = await import("./notas-cache.server");
+    const { itensDaNota } = await import("./notas.server");
+    const { notas } = await notasDoPeriodo(data.inicio, data.fim);
+    const achadas = notas.filter(
+      (n) =>
+        n.origem === "nota" &&
+        n.pedidos
+          .split(",")
+          .map((x) => x.trim())
+          .includes(data.numero),
+    );
+    const out: NotaDoPedido[] = [];
+    for (const n of achadas)
+      out.push({
+        id: n.id,
+        nf: n.nf,
+        serie: n.serie,
+        data: n.data,
+        tipo: n.tipo,
+        finalidade: n.finalidade,
+        situacao: n.situacao,
+        cancelada: n.cancelada,
+        cfop: n.cfop,
+        natureza: n.natureza,
+        pesoLiquido: n.pesoLiquido,
+        valorTotal: n.valorTotal,
+        // os itens não vêm na lista de notas: lê a nota completa (poucas por pedido)
+        itens: (await itensDaNota(n.id)).map((i) => ({
+          produto: i.produto,
+          unidade: i.unidade,
+          quantidade: i.quantidade,
+          valorTotal: i.valorTotal,
+        })),
+      });
+    return out;
+  });

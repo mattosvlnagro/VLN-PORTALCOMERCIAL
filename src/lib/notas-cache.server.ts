@@ -20,7 +20,9 @@ export async function notasDoPeriodo(
   if (c && !atualizar && c.ate > Date.now())
     return { notas: c.dados, avisos: c.avisos, lidoEm: c.lidoEm };
   const { buscarNotas, buscarDevolucoesTerceiros } = await import("./notas.server");
+  const t0 = Date.now();
   const { notas: proprias, avisos } = await buscarNotas(inicio, fim);
+  const t1 = Date.now();
   // devoluções emitidas pelos clientes (lançamentos de entrada) entram na aba Devoluções
   let terceiros: NotaLinha[] = [];
   try {
@@ -31,6 +33,9 @@ export async function notasDoPeriodo(
     );
   }
   const notas = [...proprias, ...terceiros];
+  console.info(
+    `[notas WK] ${inicio}..${fim}: notas ${t1 - t0} ms, entradas ${Date.now() - t1} ms`,
+  );
   const lidoEm = new Date().toISOString();
   cache.set(chave, { ate: Date.now() + CINCO_MIN, dados: notas, avisos, lidoEm });
   return { notas, avisos, lidoEm };

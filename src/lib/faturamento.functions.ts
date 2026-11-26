@@ -61,27 +61,55 @@ export interface DevolucaoVenda {
   nfsOrigem: number[];
 }
 
+/**
+ * Uma parte (até 8 dias) de um mês: as notas do mês vêm do cache (leitura leve) e os itens
+ * das vendas são lidos só para a parte, para cada chamada caber no limite de tempo do servidor.
+ * Sem `parte`, devolve só as devoluções do mês.
+ */
 export const faturamentoMesWk = createServerFn({ method: "POST" })
-  .inputValidator((input: { inicio: string; fim: string; atualizar?: boolean }) => {
-    const inicio = String(input?.inicio ?? "");
-    const fim = String(input?.fim ?? "");
-    if (!DATA.test(inicio) || !DATA.test(fim)) throw new Error("Informe as datas inicial e final.");
-    if (inicio > fim) throw new Error("A data inicial é maior que a final.");
-    if ((Date.parse(fim) - Date.parse(inicio)) / 86_400_000 > 31)
-      throw new Error("Consulte um mês por vez.");
-    return { inicio, fim, atualizar: Boolean(input?.atualizar) };
-  })
+  .inputValidator(
+    (input: { inicio: string; fim: string; parte?: [string, string]; atualizar?: boolean }) => {
+      const inicio = String(input?.inicio ?? "");
+      const fim = String(input?.fim ?? "");
+      if (!DATA.test(inicio) || !DATA.test(fim))
+        throw new Error("Informe as datas inicial e final.");
+      if (inicio > fim) throw new Error("A data inicial é maior que a final.");
+      if ((Date.parse(fim) - Date.parse(inicio)) / 86_400_000 > 31)
+        throw new Error("Consulte um mês por vez.");
+      const p = Array.isArray(input?.parte) ? input.parte.map(String) : null;
+      if (p && (!DATA.test(p[0] ?? "") || !DATA.test(p[1] ?? "") || p[0]! > p[1]!))
+        throw new Error("Parte inválida.");
+      if (p && (Date.parse(p[1]!) - Date.parse(p[0]!)) / 86_400_000 > 8)
+        throw new Error("Parte muito longa.");
+      return {
+        inicio,
+        fim,
+        parte: p ? ([p[0]!, p[1]!] as [string, string]) : null,
+        atualizar: Boolean(input?.atualizar),
+      };
+    },
+  )
   .handler(async ({ data }) => {
     const { garanteAcessoWk } = await import("./wk-acesso.server");
     await garanteAcessoWk("wk_faturamento");
     const { notasDoPeriodo } = await import("./notas-cache.server");
-    const { notas, avisos, lidoEm } = await notasDoPeriodo(data.inicio, data.fim, data.atualizar);
+    const { itensDoIntervalo } = await import("./notas.server");
+    // "atualizar" relê o mês só na primeira parte
+    const primeira = !data.parte || data.parte[0] === data.inicio;
+    const { notas, avisos, lidoEm } = await notasDoPeriodo(
+      data.inicio,
+      data.fim,
+      data.atualizar && primeira,
+    );
+    const itens = data.parte ? await itensDoIntervalo(data.parte[0], data.parte[1]) : null;
 
     const vendas: VendaLinha[] = [];
     const devolucoes: DevolucaoVenda[] = [];
     for (const n of notas) {
       if (n.cancelada) continue;
       if (n.grupo === "devolucoes" && n.tipoDevolucao === "Devolução de venda") {
+        // devoluções só uma vez por mês (na chamada sem parte ou na primeira parte)
+        if (!primeira) continue;
         const nfsOrigem = [
           ...new Set(
             n.nfOrigem
@@ -90,26 +118,22 @@ export const faturamentoMesWk = createServerFn({ method: "POST" })
               .filter((x) => x > 0),
           ),
         ];
-        const kg = n.itens.length
-          ? n.itens.reduce(
-              (s, i) => s + kgDoItem(i.codigo, i.produto, i.unidade, i.quantidade, i.valorTotal),
-              0,
-            )
-          : null;
         devolucoes.push({
           id: n.id,
           nf: n.nf,
           data: n.data,
           emitidaPor: n.emitidaPor,
           valor: n.valorTotal,
-          kg,
+          kg: null, // kg proporcional ao valor devolvido
           nfsOrigem,
         });
         continue;
       }
-      if (n.tipo !== "Saída" || n.origem !== "nota") continue;
+      if (!itens || !data.parte) continue;
+      if (n.tipo !== "Saída" || n.origem !== "nota" || !n.data) continue;
+      if (n.data < data.parte[0] || n.data > data.parte[1]) continue;
       if (/duplicatas\/\s*titulos negociados/i.test(n.cliente)) continue;
-      n.itens.forEach((i, idx) => {
+      (itens.get(n.id) ?? []).forEach((i, idx) => {
         const cfop = (i.cfop || n.cfop).replace(/\D/g, "");
         if (!CFOP_VENDA.has(cfop)) return;
         if (PRODUTOS_FORA.includes(i.produto.trim().toUpperCase())) return;
