@@ -79,6 +79,32 @@ async function notasDoPeriodo(inicio: string, fim: string): Promise<NfLeve[]> {
   return out;
 }
 
+/** Notas de entrada e saída, só número, tipo e natureza (consulta leve). */
+async function naturezasDasNotas(inicio: string, fim: string) {
+  const { wkGet, wkQuery } = await import("./wk.server");
+  const { camel, meses } = await import("./notas.server");
+  const out: { numero: number; idNat: string }[] = [];
+  for (const [a, b] of meses(inicio, fim)) {
+    const r = await wkGet<Record<string, unknown>[]>(
+      `/api/comercial/v1/nota-fiscal${wkQuery({
+        DataEmissaoInicial: a,
+        DataEmissaoFinal: b,
+        Fields: ["Numero", "IdNaturezaOperacaoProduto", "IdNaturezaOperacaoServico"],
+      })}`,
+    );
+    for (const raw of r.dados ?? []) {
+      const n = camel<{
+        numero?: number;
+        idNaturezaOperacaoProduto?: string | null;
+        idNaturezaOperacaoServico?: string | null;
+      }>(raw);
+      const idNat = n.idNaturezaOperacaoProduto || n.idNaturezaOperacaoServico || "";
+      if (n.numero && idNat) out.push({ numero: n.numero, idNat });
+    }
+  }
+  return out;
+}
+
 async function pedidosDoPeriodo(inicio: string, fim: string): Promise<PedidoLeve[]> {
   const { wkGet, wkQuery } = await import("./wk.server");
   const { camel, meses } = await import("./notas.server");
@@ -173,11 +199,14 @@ class Votos<T> {
 }
 
 export const gerarMapaProdutos = createServerFn({ method: "POST" })
-  .inputValidator((input: { pasta: string; inicio: string; fim: string }) => ({
-    pasta: String(input?.pasta ?? ""),
-    inicio: String(input?.inicio ?? "").slice(0, 10),
-    fim: String(input?.fim ?? "").slice(0, 10),
-  }))
+  .inputValidator(
+    (input: { pasta: string; inicio: string; fim: string; somenteNaturezas?: boolean }) => ({
+      somenteNaturezas: Boolean(input?.somenteNaturezas),
+      pasta: String(input?.pasta ?? ""),
+      inicio: String(input?.inicio ?? "").slice(0, 10),
+      fim: String(input?.fim ?? "").slice(0, 10),
+    }),
+  )
   .handler(async ({ data }) => {
     if (!import.meta.env.DEV) throw new Error("Disponível só no ambiente local.");
     const { garanteAcessoWk } = await import("./wk-acesso.server");
@@ -188,10 +217,63 @@ export const gerarMapaProdutos = createServerFn({ method: "POST" })
     const vendas = lerTxt(join(data.pasta, "Relatório de Vendas - Weleson Luz.TXT"), readFileSync);
     if (!vendas.length) throw new Error("Relatório de Vendas não encontrado na pasta informada.");
     const cadastro = lerTxt(join(data.pasta, "ExpAuto_Clientes_1.txt"), readFileSync);
+    const notasBi = lerTxt(
+      join(data.pasta, "ExpAuto_Notas_Fiscais_F_NotasFiscais_BI_Teste_1.txt"),
+      readFileSync,
+    );
+    const devolucoes = lerTxt(join(data.pasta, "Relatorio de Devolucao.txt"), readFileSync);
     const pendentes = lerTxt(
       join(data.pasta, "ExpAuto_Pedidos_Relacao_Pedidos_Pendentes_por_Cliente_Ary_txt_2.txt"),
       readFileSync,
     );
+
+    const grava = (arq: string, o: unknown) =>
+      writeFileSync(
+        join(process.cwd(), "src", "lib", arq),
+        JSON.stringify(o, null, 1) + "\n",
+        "utf8",
+      );
+
+    const geraNaturezas = async () => {
+      // naturezas de operação (Id do WK → CFOP e nome), pelo número da NF nos TXT
+      const cfopPorNf = new Map<number, { cfop: string; nome: string }>();
+      for (const r of notasBi) {
+        const nf = Number(soDigitos(r["Nº NF"]));
+        const cfop = (r["CFOP"] || r["CFOP Item"] || "").trim();
+        if (nf && cfop && !cfopPorNf.has(nf)) cfopPorNf.set(nf, { cfop, nome: "" });
+      }
+      for (const r of vendas) {
+        const nf = Number(soDigitos(r["Nr.Nota Fiscal"]));
+        const cfop = (r["CFOP Item"] ?? "").trim();
+        if (nf && cfop) cfopPorNf.set(nf, { cfop, nome: (r["Nome Nat. Op. Item"] ?? "").trim() });
+      }
+      for (const r of devolucoes) {
+        const nf = Number(soDigitos(r["Nº NF"]));
+        const cfop = (r["CFOP"] ?? "").trim();
+        if (nf && cfop && !cfopPorNf.has(nf)) cfopPorNf.set(nf, { cfop, nome: "" });
+      }
+      const vNat = new Votos<string>();
+      const nomeNat = new Map<string, string>();
+      for (const n of await naturezasDasNotas(data.inicio, data.fim)) {
+        const c = cfopPorNf.get(n.numero);
+        if (!c) continue;
+        vNat.add(n.idNat, c.cfop);
+        if (c.nome && !nomeNat.has(`${n.idNat}|${c.cfop}`))
+          nomeNat.set(`${n.idNat}|${c.cfop}`, c.nome);
+      }
+      const naturezas = Object.fromEntries(
+        Object.entries(vNat.resultado()).map(([id, cfop]) => [
+          id,
+          { cfop, nome: nomeNat.get(`${id}|${cfop}`) ?? "" },
+        ]),
+      );
+      grava("naturezas-wk.json", naturezas);
+      return naturezas;
+    };
+    if (data.somenteNaturezas) {
+      const naturezas = await geraNaturezas();
+      return { naturezas: Object.keys(naturezas).length };
+    }
 
     const nfsApi = await notasDoPeriodo(data.inicio, data.fim);
     const pedidosApi = await pedidosDoPeriodo(data.inicio, data.fim);
@@ -277,12 +359,7 @@ export const gerarMapaProdutos = createServerFn({ method: "POST" })
     const produtos = vProd.resultado();
     const clientes = vCli.resultado();
     const representantes = vRep.resultado();
-    const grava = (arq: string, o: unknown) =>
-      writeFileSync(
-        join(process.cwd(), "src", "lib", arq),
-        JSON.stringify(o, null, 1) + "\n",
-        "utf8",
-      );
+
     // endereços do cadastro de clientes (TXT), pelo código
     const enderecos = Object.fromEntries(
       cadastro
@@ -307,6 +384,8 @@ export const gerarMapaProdutos = createServerFn({ method: "POST" })
     const condicoes = vCond.resultado();
     grava("transportadoras-wk.json", transportadoras);
     grava("condicoes-wk.json", condicoes);
+
+    const naturezas = await geraNaturezas();
     grava("produtos-wk.json", produtos); // por último (recarrega a página)
 
     return {
@@ -318,5 +397,6 @@ export const gerarMapaProdutos = createServerFn({ method: "POST" })
       representantes: Object.keys(representantes).length,
       transportadoras: Object.keys(transportadoras).length,
       condicoes: Object.keys(condicoes).length,
+      naturezas: Object.keys(naturezas).length,
     };
   });

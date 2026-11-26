@@ -20,9 +20,7 @@ function NotFoundComponent() {
     <div className="flex min-h-screen items-center justify-center bg-background px-4">
       <div className="max-w-md text-center">
         <h1 className="text-7xl font-bold text-foreground">404</h1>
-        <h2 className="mt-4 text-xl font-semibold text-foreground">
-          Página não encontrada
-        </h2>
+        <h2 className="mt-4 text-xl font-semibold text-foreground">Página não encontrada</h2>
         <p className="mt-2 text-sm text-muted-foreground">
           A página que você procura não existe ou foi movida.
         </p>
@@ -92,8 +90,7 @@ export const Route = createRootRouteWithContext<{ queryClient: QueryClient }>()(
       { property: "og:title", content: "Portal Comercial WK — Vila Nova" },
       {
         property: "og:description",
-        content:
-          "Sistema interno de pedidos, notas fiscais, saldos e devoluções.",
+        content: "Sistema interno de pedidos, notas fiscais, saldos e devoluções.",
       },
       { property: "og:type", content: "website" },
       { name: "twitter:card", content: "summary_large_image" },
@@ -131,18 +128,20 @@ function RootComponent() {
   const router = useRouter();
 
   useEffect(() => {
-    const { data } = supabase.auth.onAuthStateChange((event) => {
-      if (
-        event !== "SIGNED_IN" &&
-        event !== "SIGNED_OUT" &&
-        event !== "USER_UPDATED"
-      ) {
-        return;
-      }
+    // O Supabase avisa "SIGNED_IN" de novo ao voltar para a aba: só recarrega os dados
+    // se o usuário realmente mudou (outro login ou saída), para não ler o WK à toa.
+    let usuarioAtual: string | null | undefined;
+    void supabase.auth.getSession().then(({ data }) => {
+      usuarioAtual = data.session?.user.id ?? null;
+    });
+    const { data } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
+      const novo = session?.user.id ?? null;
+      if (event === "SIGNED_IN" && novo === usuarioAtual) return;
+      usuarioAtual = novo;
       router.invalidate();
-      if (event !== "SIGNED_OUT") {
-        queryClient.invalidateQueries();
-      }
+      if (event === "SIGNED_OUT") queryClient.clear();
+      else queryClient.invalidateQueries();
     });
     return () => {
       data.subscription.unsubscribe();

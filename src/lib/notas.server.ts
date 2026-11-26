@@ -8,7 +8,16 @@
  * A API não pagina: buscamos mês a mês e respeitamos o limite de 4 requisições/s (wkGet).
  */
 import { wkGet, wkQuery } from "./wk.server";
-import { clienteWk, representanteWk, enderecoTexto, enderecoWk } from "./produtos-wk";
+import {
+  clienteWk,
+  produtoWk,
+  representanteWk,
+  enderecoTexto,
+  enderecoWk,
+  naturezaWk,
+} from "./produtos-wk";
+import { CFOP_NOMES } from "./cfop-nomes";
+import { grupoDaNota, tipoDevolucao, type GrupoNota } from "./cfop";
 
 /* ------------------------------ tipos da API ------------------------------ */
 
@@ -36,6 +45,7 @@ interface NfApi {
   nfe?: { chaveAcesso?: string; status?: string } | null;
   historico?: { complementos?: string[] | null } | null;
   complemento?: { informacoesAdicionais?: { observacao?: string }[] | null } | null;
+  nfsReferidas?: { chaveAcesso?: string | null }[] | null;
   volume?: {
     quantidade?: number;
     especie?: string;
@@ -43,6 +53,30 @@ interface NfApi {
     pesoLiquido?: number;
   } | null;
   chave?: string;
+  itens?:
+    | {
+        produtoServico?: { id?: string } | null;
+        idNaturezaOperacao?: string | null;
+        complemento?: string;
+        quantidadeVenda?: number;
+        valorUnitario?: number;
+        valorTotal?: number;
+        pesoLiquidoUnitario?: number;
+      }[]
+    | null;
+}
+
+/** Item da nota (resumido). */
+export interface ItemNota {
+  produtoId: string;
+  codigo: string;
+  produto: string;
+  unidade: string;
+  cfop: string;
+  quantidade: number;
+  valorTotal: number;
+  /** peso líquido do item informado na nota (kg) */
+  pesoLiquido: number;
 }
 
 export interface PessoaApi {
@@ -79,6 +113,8 @@ export interface NotaLinha {
   telefone: string;
   uf: string;
   natureza: string;
+  grupo: GrupoNota;
+  tipoDevolucao: string;
   cfop: string;
   representante: string;
   transportadora: string;
@@ -93,6 +129,12 @@ export interface NotaLinha {
   pesoBruto: number;
   especie: string;
   chave: string;
+  /** "Vila Nova" (nota própria) ou "Cliente" (nota emitida por terceiro, lançada na entrada) */
+  emitidaPor: string;
+  dataEntrada: string | null;
+  /** origem do registro no WK: nota fiscal ou lançamento de entrada (devolução de terceiro) */
+  origem: "nota" | "entrada";
+  itens: ItemNota[];
 }
 
 /* ------------------------------ cadastros (cache) ------------------------------ */
@@ -128,6 +170,9 @@ export function camel<T>(o: unknown): T {
 
 /** Busca cadastros por Id em lotes, guardando em memória por 1 hora.
  *  Sem permissão na rota (403): segue sem os nomes e registra o aviso. */
+// rotas que responderam 403: não tenta de novo por 10 minutos (economiza tempo de resposta)
+const semPermissao = new Map<string, number>();
+
 export async function porIds<T extends { id: string }>(
   rota: string,
   campos: string[],
@@ -136,6 +181,10 @@ export async function porIds<T extends { id: string }>(
   avisos: string[],
 ): Promise<Map<string, T>> {
   const agora = Date.now();
+  if ((semPermissao.get(rota) ?? 0) > agora) {
+    avisos.push(rota);
+    return new Map();
+  }
   const faltam = [...new Set(ids.filter(Boolean))].filter((id) => {
     const c = cache.get(id);
     return !c || c.ate < agora;
@@ -149,6 +198,7 @@ export async function porIds<T extends { id: string }>(
     } catch (e) {
       if (e instanceof Error && /\(403\)/.test(e.message)) {
         avisos.push(rota);
+        semPermissao.set(rota, agora + 10 * 60 * 1000);
         break;
       }
       throw e;
@@ -192,6 +242,8 @@ const CAMPOS_NF = [
   "Historico",
   "Complemento",
   "Volume",
+  "NfsReferidas",
+  "Itens",
 ];
 
 let fieldsAceito = true; // se o WK recusar o Fields, buscamos a nota completa
@@ -326,7 +378,14 @@ export async function buscarNotas(
       if (clienteHist && n.idClienteFornecedor)
         nomesHistorico.set(n.idClienteFornecedor, clienteHist);
       const obsHist = textos.slice(1).join(" — ");
+      // NF devolvida: pela chave das notas referenciadas (posições 26 a 34 = número da NF);
+      // o número escrito no histórico pode estar errado, então só vale como reserva
+      const nfsDaChave = (n.nfsReferidas ?? [])
+        .map((r) => (r.chaveAcesso ?? "").replace(/\D/g, ""))
+        .filter((c) => c.length === 44)
+        .map((c) => String(Number(c.slice(25, 34))));
       const nfOrigem =
+        [...new Set(nfsDaChave)].join(", ") ||
         (n.finalidade === "Devolucao" &&
           numeros.map((x) => x.replace(/\./g, "")).find((x) => x !== String(n.numero ?? ""))) ||
         "";
@@ -371,8 +430,23 @@ export async function buscarNotas(
           };
         })(),
         uf: ufDe(c) || clienteWk(n.idClienteFornecedor)?.uf || "",
-        natureza: nat?.nome ?? "",
-        cfop: nat?.cfop ?? "",
+        ...(() => {
+          const idNat = n.idNaturezaOperacaoProduto || n.idNaturezaOperacaoServico || "";
+          const dp = naturezaWk(idNat);
+          const cfop = nat?.cfop || dp?.cfop || "";
+          const grupo = grupoDaNota(
+            cfop,
+            n.finalidade ?? "",
+            n.tipo ?? "",
+            Boolean((n.pedidos ?? []).length),
+          );
+          return {
+            cfop,
+            natureza: nat?.nome || dp?.nome || CFOP_NOMES[cfop.replace(/\D/g, "")] || "",
+            grupo,
+            tipoDevolucao: grupo === "devolucoes" ? tipoDevolucao(cfop, n.tipo ?? "") : "",
+          };
+        })(),
         representante: [...new Set(rep.length ? rep : repObs)].join(", "),
         transportadora: nome(transp.get(n.transporte?.idTransportadora ?? "")),
         fretePorConta:
@@ -388,8 +462,155 @@ export async function buscarNotas(
         pesoBruto: n.volume?.pesoBruto ?? 0,
         especie: n.volume?.especie ?? "",
         chave: n.nfe?.chaveAcesso || "",
+        emitidaPor: "Vila Nova",
+        dataEntrada: null,
+        origem: "nota",
+        itens: (n.itens ?? []).map((i): ItemNota => {
+          const id = i.produtoServico?.id ?? "";
+          const p = produtoWk(id);
+          const q = i.quantidadeVenda ?? 0;
+          return {
+            produtoId: id,
+            codigo: p?.codigo ?? "",
+            produto: p?.descricao || i.complemento || (id ? `Produto ${id}` : ""),
+            unidade: p?.unidade ?? "",
+            cfop: naturezaWk(i.idNaturezaOperacao)?.cfop ?? "",
+            quantidade: q,
+            valorTotal: i.valorTotal ?? 0,
+            pesoLiquido: (i.pesoLiquidoUnitario ?? 0) * q,
+          };
+        }),
       };
     })
     .sort((a, b) => (b.data ?? "").localeCompare(a.data ?? "") || (b.nf ?? 0) - (a.nf ?? 0));
   return { notas, avisos: [...new Set(avisos)] };
+}
+
+/* ------------------- devoluções de terceiros (lançamentos de entrada) ------------------- */
+
+interface EntradaApi {
+  id: string;
+  numeroDocumento?: string;
+  chaveAcesso?: string | null;
+  propria?: boolean;
+  indicadorNf?: string;
+  idNaturezaOperacaoProduto?: string | null;
+  idFornecedorCliente?: string | null;
+  dataEmissao?: string;
+  dataEntrada?: string;
+  total?: { valorTotal?: number } | null;
+  historico?: { complementos?: string[] | null } | null;
+  documentosReferenciados?:
+    | { numero?: string; nfPropria?: boolean; chaveAcesso?: string | null; valorTotal?: number }[]
+    | null;
+}
+
+/** "24/11/2026" → "2026-11-24" */
+const dataBr = (v?: string | null) => {
+  const m = /^(\d{2})\/(\d{2})\/(\d{4})/.exec(v ?? "");
+  return m ? `${m[3]}-${m[2]}-${m[1]}` : v && /^\d{4}-\d{2}-\d{2}/.test(v) ? v.slice(0, 10) : null;
+};
+const fmtCnpj = (d: string) =>
+  d.length === 14
+    ? `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`
+    : d;
+
+/**
+ * Notas de devolução emitidas pelo cliente (não aparecem na lista de notas da Vila Nova):
+ * lançamentos de entrada com indicador "Devolução/Retorno" e nota não própria.
+ */
+export async function buscarDevolucoesTerceiros(inicio: string, fim: string): Promise<NotaLinha[]> {
+  const out: NotaLinha[] = [];
+  for (const [a, b] of meses(inicio, fim)) {
+    const r = await wkGet<Record<string, unknown>[]>(
+      `/api/compras/v1/registro-entrada${wkQuery({
+        DataEmissaoInicial: a,
+        DataEmissaoFinal: b,
+        Fields: [
+          "Id",
+          "NumeroDocumento",
+          "ChaveAcesso",
+          "Propria",
+          "IndicadorNf",
+          "IdNaturezaOperacaoProduto",
+          "IdFornecedorCliente",
+          "DataEmissao",
+          "DataEntrada",
+          "Total",
+          "Historico",
+          "DocumentosReferenciados",
+        ],
+      })}`,
+    );
+    for (const raw of r.dados ?? []) {
+      const e = camel<EntradaApi>(raw);
+      if (e.propria !== false || e.indicadorNf !== "DevolucaoRetorno") continue;
+      const chave = (e.chaveAcesso ?? "").replace(/\D/g, "");
+      const cli = clienteWk(e.idFornecedorCliente);
+      const end = enderecoWk(cli?.codigo);
+      const dp = naturezaWk(e.idNaturezaOperacaoProduto);
+      const refs = (e.documentosReferenciados ?? []).filter(
+        (x) => x.nfPropria !== false || /27053643/.test(x.chaveAcesso ?? ""),
+      );
+      const nfsDev = [
+        ...new Set(
+          refs
+            .map((x) => {
+              const c = (x.chaveAcesso ?? "").replace(/\D/g, "");
+              return c.length === 44
+                ? String(Number(c.slice(25, 34)))
+                : String(Number((x.numero ?? "").replace(/\D/g, "")) || "");
+            })
+            .filter((x) => x && x !== "0"),
+        ),
+      ];
+      const hist = (e.historico?.complementos ?? [])
+        .join(" - ")
+        .split(/\s+-\s+|^\s*-\s*/)
+        .map((x) => x.replace(/^[\s-]+/, "").trim())
+        .filter((x) => x && !/^[\d.]+$/.test(x));
+      out.push({
+        id: `entrada-${e.id}`,
+        nf: Number((e.numeroDocumento ?? "").replace(/\D/g, "")) || null,
+        serie: chave.length === 44 ? String(Number(chave.slice(22, 25))) : "",
+        data: dataBr(e.dataEmissao),
+        dataEntrada: dataBr(e.dataEntrada),
+        tipo: "Entrada",
+        finalidade: "Devolução",
+        situacao: "Lançada",
+        cancelada: false,
+        clienteCodigo: cli?.codigo || e.idFornecedorCliente || "",
+        cliente: cli?.nome || hist[0] || "",
+        cnpj: cli?.cnpj || (chave.length === 44 ? fmtCnpj(chave.slice(6, 20)) : ""),
+        endereco: enderecoTexto(end),
+        municipio: end?.municipio ?? "",
+        telefone: end?.telefone ?? "",
+        uf: cli?.uf || end?.uf || "",
+        cfop: dp?.cfop ?? "",
+        natureza:
+          dp?.nome ||
+          CFOP_NOMES[(dp?.cfop ?? "").replace(/\D/g, "")] ||
+          "Devolução emitida pelo cliente",
+        grupo: "devolucoes",
+        tipoDevolucao: "Devolução de venda",
+        representante: "",
+        transportadora: "",
+        fretePorConta: "",
+        pedidos: "",
+        valorProdutos: e.total?.valorTotal ?? 0,
+        valorFrete: 0,
+        valorTotal: e.total?.valorTotal ?? 0,
+        pesoLiquido: 0,
+        pesoBruto: 0,
+        especie: "",
+        historico: hist.slice(1).join(" — "),
+        nfOrigem: nfsDev.join(", "),
+        chave,
+        emitidaPor: "Cliente",
+        origem: "entrada",
+        itens: [],
+      });
+    }
+  }
+  return out;
 }

@@ -1,5 +1,5 @@
 -- =====================================================================
--- Portal Comercial WK — login e controle de acesso (Supabase "mdias")
+-- Portal Comercial WK — login e controle de acesso
 -- O Supabase guarda SÓ usuários, papéis e permissões; os dados vêm do WK.
 -- Nada aqui é acessível sem login (sem políticas para "anon").
 -- =====================================================================
@@ -91,6 +91,16 @@ alter table public.page_permissions enable row level security;
 
 revoke all on public.perfis_acesso, public.perfil_paginas, public.profiles,
   public.user_roles, public.page_permissions from anon;
+
+-- usuários logados acessam as tabelas (o RLS decide o que cada um vê/altera);
+-- TRUNCATE ignora o RLS, então fica só com o servidor (service_role)
+grant usage on schema public to authenticated, service_role;
+grant select, insert, update, delete on public.perfis_acesso, public.perfil_paginas,
+  public.profiles, public.user_roles, public.page_permissions to authenticated;
+revoke truncate, trigger, references on public.perfis_acesso, public.perfil_paginas,
+  public.profiles, public.user_roles, public.page_permissions from authenticated;
+grant all on public.perfis_acesso, public.perfil_paginas, public.profiles,
+  public.user_roles, public.page_permissions to service_role;
 
 -- perfis de acesso: qualquer usuário logado lê; só administrador altera
 drop policy if exists "perfis: ler (logado)" on public.perfis_acesso;

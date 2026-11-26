@@ -120,7 +120,9 @@ export async function wkGet<T = unknown>(
       continue;
     }
     if (r.status === 403)
-      throw new Error("WK: o usuário de sistema não tem permissão nesta rota (403).");
+      throw new Error(
+        `WK: o usuário de sistema não tem permissão na rota ${caminho.split("?")[0]} (403). Libere a rota no cadastro do usuário de sistema no WK.`,
+      );
     if (r.status === 404) return { status: 404, dados: null };
     if (!r.ok) {
       const txt = (await r.text().catch(() => "")).slice(0, 400);
@@ -163,8 +165,9 @@ export async function wkSoapConsulta(svc: string, op: string, filtro = ""): Prom
   const oper = op.replace(/[^A-Za-z]/g, "");
   if (!CONSULTA.test(oper) || PROIBIDO.test(oper))
     throw new Error(`Operação bloqueada (somente consulta): ${oper}`);
-  const usuario = env("WK_USUARIO");
-  const senha = env("WK_SENHA");
+  // o SOAP não aceita usuário "Sistema" da Radar.API: pode ter usuário próprio
+  const usuario = env("WK_SOAP_USUARIO") || env("WK_USUARIO");
+  const senha = env("WK_SOAP_SENHA") || env("WK_SENHA");
   if (!soapBase() || !usuario || !senha)
     throw new Error("Integração SOAP do WK não configurada (.env).");
   const nsE = "http://schemas.datacontract.org/2004/07/WCF.Server.Areas.Empresarial";

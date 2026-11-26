@@ -10,6 +10,7 @@ import representantes from "./representantes-wk.json";
 import transportadoras from "./transportadoras-wk.json";
 import condicoes from "./condicoes-wk.json";
 import enderecos from "./enderecos-wk.json";
+import naturezas from "./naturezas-wk.json";
 
 export interface ProdutoWk {
   codigo: string;
@@ -55,3 +56,7 @@ export function enderecoTexto(e?: EnderecoWk): string {
   const cidade = [e.municipio, e.uf].filter(Boolean).join("/");
   return [rua, e.bairro, cidade, e.cep ? `CEP ${e.cep}` : ""].filter(Boolean).join(" – ");
 }
+
+const N = naturezas as Record<string, { cfop: string; nome: string }>;
+/** CFOP e nome da natureza de operação, pelo Id do WK. */
+export const naturezaWk = (id?: string | null) => (id ? N[id] : undefined);

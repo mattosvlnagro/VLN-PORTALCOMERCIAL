@@ -1,0 +1,354 @@
+{
+ "1179648": {
+  "cfop": "1.101",
+  "nome": ""
+ },
+ "1245184": {
+  "cfop": "1.901",
+  "nome": ""
+ },
+ "1359872": {
+  "cfop": "1.949",
+  "nome": ""
+ },
+ "1376256": {
+  "cfop": "1.949",
+  "nome": ""
+ },
+ "1867776": {
+  "cfop": "6.101",
+  "nome": "Venda de CPO"
+ },
+ "1916928": {
+  "cfop": "5.901",
+  "nome": "Remessa para Indust.por encomenda em 3º - CFF"
+ },
+ "2015232": {
+  "cfop": "1.101",
+  "nome": ""
+ },
+ "2228224": {
+  "cfop": "5.901",
+  "nome": "Remessa para industrialização por encomenda-PKO"
+ },
+ "2686976": {
+  "cfop": "1.201",
+  "nome": ""
+ },
+ "2703360": {
+  "cfop": "1.201",
+  "nome": ""
+ },
+ "2719744": {
+  "cfop": "2.201",
+  "nome": ""
+ },
+ "2736128": {
+  "cfop": "2.201",
+  "nome": ""
+ },
+ "2752512": {
+  "cfop": "5.101",
+  "nome": "Venda de CPO"
+ },
+ "2768896": {
+  "cfop": "5.101",
+  "nome": "Venda de RBD"
+ },
+ "2867200": {
+  "cfop": "5.101",
+  "nome": "Venda de AG"
+ },
+ "3014656": {
+  "cfop": "6.101",
+  "nome": "Venda de RBD"
+ },
+ "3031040": {
+  "cfop": "6.101",
+  "nome": "Venda de AG"
+ },
+ "3047424": {
+  "cfop": "5.101",
+  "nome": "Venda de NOZES"
+ },
+ "3080192": {
+  "cfop": "5.101",
+  "nome": "Venda de PKO"
+ },
+ "3096576": {
+  "cfop": "6.101",
+  "nome": "Venda de PKO"
+ },
+ "3145728": {
+  "cfop": "5.909",
+  "nome": "Retorno de Bem recebido em Comodato"
+ },
+ "3162112": {
+  "cfop": "5.101",
+  "nome": "Venda de Fibra"
+ },
+ "3211264": {
+  "cfop": "5.949",
+  "nome": "Outras Saídas - Emprestimo de CPO da BBB (devolução)"
+ },
+ "3227648": {
+  "cfop": "2.949",
+  "nome": ""
+ },
+ "3244032": {
+  "cfop": "5.949",
+  "nome": "Outra saída de mercadoria - Não contabiliar"
+ },
+ "3342336": {
+  "cfop": "6.901",
+  "nome": "Remessa para Industrialização"
+ },
+ "3375104": {
+  "cfop": "5.102",
+  "nome": "Venda de Insumos adquiridos de terceiros"
+ },
+ "3391488": {
+  "cfop": "1.949",
+  "nome": ""
+ },
+ "3457024": {
+  "cfop": "1.949",
+  "nome": ""
+ },
+ "3489792": {
+  "cfop": "5.910",
+  "nome": "Remessa em bonificação, doação ou brinde"
+ },
+ "3506176": {
+  "cfop": "5.101",
+  "nome": "Venda de TORTA"
+ },
+ "3522560": {
+  "cfop": "6.101",
+  "nome": "Venda de TORTA"
+ },
+ "3538944": {
+  "cfop": "6.556",
+  "nome": "Devolução de compra de material de uso ou consumo"
+ },
+ "3555328": {
+  "cfop": "5.553",
+  "nome": "Devolução de compra de bem para o ativo imobilizado"
+ },
+ "3653632": {
+  "cfop": "5.101",
+  "nome": "Venda de BORRA"
+ },
+ "3801088": {
+  "cfop": "5.201",
+  "nome": "Devolução de compra para industrialização"
+ },
+ "3817472": {
+  "cfop": "5.201",
+  "nome": "Devolução de compra para industrialização C/ESTOQUE"
+ },
+ "3866624": {
+  "cfop": "6.910",
+  "nome": "Remessa em bonificação, doação ou brinde"
+ },
+ "4587520": {
+  "cfop": "1.101",
+  "nome": ""
+ },
+ "4603904": {
+  "cfop": "5.903",
+  "nome": "Retorno Mercadoria Recebida p/Industrialização e não Aplicada no Processo"
+ },
+ "4833280": {
+  "cfop": "5.922",
+  "nome": "Lançamento Simples Faturamento para entrega Futura"
+ },
+ "4849664": {
+  "cfop": "5.116",
+  "nome": "Venda produção originada de encomenda para entrega futura"
+ },
+ "4866048": {
+  "cfop": "1.101",
+  "nome": ""
+ },
+ "5144576": {
+  "cfop": "5.949",
+  "nome": "Remessa para Empréstimo (estoque+fiscal+contábil)"
+ },
+ "5472256": {
+  "cfop": "6.101",
+  "nome": "Venda de RBD PK"
+ },
+ "5505024": {
+  "cfop": "5.101",
+  "nome": "Venda de Cinza"
+ },
+ "5750784": {
+  "cfop": "5.915",
+  "nome": "Remessa de mercadoria ou bem para conserto ou reparo- sem estoque"
+ },
+ "5767168": {
+  "cfop": "6.902",
+  "nome": "Retorno de mercadoria utilizada na industrialização por encomenda."
+ },
+ "5931008": {
+  "cfop": "5.101",
+  "nome": "Venda de Gordura Vegetal Pregiata VN Palma"
+ },
+ "5947392": {
+  "cfop": "6.101",
+  "nome": "Venda de Gordura Vegetal Pregiata VN Palma"
+ },
+ "6045696": {
+  "cfop": "5.101",
+  "nome": "Venda de Óleo Recuperado- Efluente"
+ },
+ "6062080": {
+  "cfop": "2.949",
+  "nome": ""
+ },
+ "6144000": {
+  "cfop": "5.101",
+  "nome": "Venda de Gordura Vegetal Pregiata VN Palmiste"
+ },
+ "6160384": {
+  "cfop": "6.101",
+  "nome": "Venda de Gordura Vegetal Pregiata VN Palmiste"
+ },
+ "6225920": {
+  "cfop": "6.915",
+  "nome": "Remessa de mercadoria ou bem para conserto com estoque"
+ },
+ "6242304": {
+  "cfop": "6.915",
+  "nome": "Remessa de mercadoria ou bem para conserto sem estoque"
+ },
+ "6258688": {
+  "cfop": "5.556",
+  "nome": "Devolução de compra de material de uso ou consumo - C/ Credito C/ Estoque"
+ },
+ "6275072": {
+  "cfop": "5.556",
+  "nome": "Devolução de compra de material de uso ou consumo - C/ Credito S/ Estoque"
+ },
+ "6406144": {
+  "cfop": "6.118",
+  "nome": "Venda de produção do estabelecimento entregue ao destinatário por conta e ordem"
+ },
+ "6438912": {
+  "cfop": "6.923",
+  "nome": "Remessa de mercadoria por conta e ordem de terceiros, em venda à ordem"
+ },
+ "6455296": {
+  "cfop": "5.913",
+  "nome": "Retorno de mercadoria ou bem recebido para demonstração ou mostruário"
+ },
+ "6471680": {
+  "cfop": "5.903",
+  "nome": "Retorno Mercadoria Recebida p/Indust. e não Aplicada no Processo - Sem Estoque"
+ },
+ "6537216": {
+  "cfop": "6.102",
+  "nome": "Venda de insumos adquiridos de terceiros"
+ },
+ "6553600": {
+  "cfop": "5.556",
+  "nome": "Devolução de Compra de Material - Uso e Consumo - S/Crédito S/ Estoque"
+ },
+ "6602752": {
+  "cfop": "1.905",
+  "nome": ""
+ },
+ "6635520": {
+  "cfop": "5.906",
+  "nome": "Retorno de mercadoria depositada em depósito fechado ou armazém geral"
+ },
+ "6651904": {
+  "cfop": "1.101",
+  "nome": ""
+ },
+ "6717440": {
+  "cfop": "6.905",
+  "nome": "Remessa Para Depósito Fechado ou Armazém Geral"
+ },
+ "6750208": {
+  "cfop": "2.906",
+  "nome": ""
+ },
+ "6766592": {
+  "cfop": "5.905",
+  "nome": "Remessa Para Depósito Fechado ou Armazém Geral"
+ },
+ "6815744": {
+  "cfop": "6.201",
+  "nome": "Devolução de Compra Para Industrialização"
+ },
+ "6864896": {
+  "cfop": "5.903",
+  "nome": "Retorno de Mercadoria Recebida Para Industrialização e Não Aplicada"
+ },
+ "6881280": {
+  "cfop": "6.949",
+  "nome": "Outra saída de mercadoria ou prestação de serviço não especificado"
+ },
+ "6897664": {
+  "cfop": "6.922",
+  "nome": "Lançamento Efetuado a Título de Simples Faturamento Decorrente de Venda Futura"
+ },
+ "6914048": {
+  "cfop": "6.116",
+  "nome": "Venda de Produção do Estabelecimento Originada de Encomenda Para Entrega Futura"
+ },
+ "6930432": {
+  "cfop": "6.901",
+  "nome": "Remessa Para Industrialização Por Encomenda"
+ },
+ "6946816": {
+  "cfop": "5.949",
+  "nome": "Outra Saída de Mercadoria ou Prestação de serviço não especificado"
+ },
+ "6979584": {
+  "cfop": "6.905",
+  "nome": "Remessa Para Depósito Fechado ou Armazém Geral"
+ },
+ "7045120": {
+  "cfop": "6.949",
+  "nome": "Outra Saída de Mercadoria ou Prestação de Serv. Não Especificado - Sem Contabil"
+ },
+ "7094272": {
+  "cfop": "6.101",
+  "nome": "Complemento de ICMS de Vendas"
+ },
+ "7192576": {
+  "cfop": "5.102",
+  "nome": "Venda de Insumos Adquiridos de Terceiros - Complemento de Valor"
+ },
+ "7225344": {
+  "cfop": "3.102",
+  "nome": ""
+ },
+ "7258112": {
+  "cfop": "5.102",
+  "nome": "Venda de Insumos Adquiridos de Terceiros"
+ },
+ "7274496": {
+  "cfop": "5.910",
+  "nome": "Remessa em bonificação, doação ou brinde"
+ },
+ "7290880": {
+  "cfop": "5.662",
+  "nome": "Devolução de Compra de Combustível ou Lubrificante"
+ },
+ "7307264": {
+  "cfop": "5.201",
+  "nome": "Devolução de Compra Para Industrialização"
+ },
+ "7323648": {
+  "cfop": "6.556",
+  "nome": "Devolução de Compra de Material de Uso ou Consumo"
+ },
+ "7372800": {
+  "cfop": "8.000",
+  "nome": "Serviços Prestados"
+ }
+}

@@ -200,11 +200,18 @@ async function pedidosDoIntervalo(inicio: string, fim: string): Promise<PedidoAp
 }
 
 /** Nomes de clientes pelo histórico das notas (consulta leve: só Id, cliente e histórico). */
-async function nomesPeloHistorico(ids: string[], idsRep: string[], inicio: string, fim: string) {
+async function nomesPeloHistorico(
+  ids: string[],
+  idsRep: string[],
+  inicio: string,
+  fim: string,
+  prazo: number, // horário-limite (ms): para antes de estourar o tempo do servidor
+) {
   const faltam = new Set(ids.filter((id) => id && !nomesHistorico.has(id)));
   const faltamRep = new Set(idsRep.filter((id) => id && !repsHistorico.has(id)));
   if (!faltam.size && !faltamRep.size) return;
   for (const [a, b] of meses(inicio, fim).reverse()) {
+    if (Date.now() > prazo) break;
     const r = await wkGet<Record<string, unknown>[]>(
       `/api/comercial/v1/nota-fiscal${wkQuery({
         DataEmissaoInicial: a,
@@ -251,6 +258,7 @@ export async function buscarPedidos(
   inicio: string,
   fim: string,
 ): Promise<{ pedidos: PedidoLinha[]; avisos: string[] }> {
+  const inicioExec = Date.now();
   const avisos: string[] = [];
   const brutos: PedidoApi[] = [];
   for (const [a, b] of meses(inicio, fim)) brutos.push(...(await pedidosDoIntervalo(a, b)));
@@ -302,9 +310,17 @@ export async function buscarPedidos(
     .flatMap((p) => [...(p.representantes ?? []), ...(p.vendedores ?? [])].map((r) => r.id ?? ""))
     .filter((id) => id && !repres.has(id) && !representanteWk(id));
   if (cliSemNome.length || repSemNome.length) {
-    const ate = isoHoje();
-    const de = inicio < somaDias(ate, -365) ? somaDias(ate, -365) : inicio;
-    await nomesPeloHistorico(cliSemNome, repSemNome, de, ate);
+    // procura nas notas do próprio período e dos 45 dias seguintes (o de-para cobre o resto);
+    // poucas chamadas, para a resposta caber no limite de tempo do servidor publicado
+    const hojeIso = isoHoje();
+    const limite = somaDias(fim, 45);
+    await nomesPeloHistorico(
+      cliSemNome,
+      repSemNome,
+      inicio,
+      limite < hojeIso ? limite : hojeIso,
+      inicioExec + 15_000,
+    );
   }
 
   const hoje = isoHoje();

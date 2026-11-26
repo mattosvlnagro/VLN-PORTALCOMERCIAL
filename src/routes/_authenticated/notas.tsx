@@ -1,8 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useEstadoSalvo } from "@/lib/estado-salvo";
 import { PageGuard } from "@/components/page-guard";
 import {
+  Abas,
   Kpi,
   KpiGrid,
   PageHeader,
@@ -17,7 +19,9 @@ import {
 } from "@/components/painel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { listarNotasWk } from "@/lib/notas.functions";
+import { mesesDoPeriodo } from "@/lib/periodo";
+import { listarNotasWk, notasDevolvidasWk, type NotaDevolvida } from "@/lib/notas.functions";
+import { GRUPOS, type GrupoNota } from "@/lib/cfop";
 import { CampoDetalhe, DetalheWk } from "@/components/detalhe-wk";
 import type { NotaLinha } from "@/lib/notas.server";
 
@@ -71,16 +75,36 @@ const SELECT =
   "h-9 rounded-md border bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 
 function Pagina() {
-  const [rascunho, setRascunho] = useState<[string, string]>(ATALHOS[0]!.periodo());
-  const [periodo, setPeriodo] = useState<[string, string]>(rascunho);
-  const [forcar, setForcar] = useState(0);
+  // período e abas ficam guardados ao trocar de página (e os dados lidos ficam no cache por 1 hora)
+  const [periodo, setPeriodo] = useEstadoSalvo<[string, string]>("periodo", () =>
+    ATALHOS[0]!.periodo(),
+  );
+  const [rascunho, setRascunho] = useState<[string, string]>(periodo);
+  const atualizarAgora = useRef(false);
+  const [progresso, setProgresso] = useState("");
 
   const q = useQuery({
-    queryKey: ["notas-wk", periodo[0], periodo[1], forcar],
-    queryFn: () =>
-      listarNotasWk({ data: { inicio: periodo[0], fim: periodo[1], atualizar: forcar > 0 } }),
+    queryKey: ["notas-wk", periodo[0], periodo[1]],
+    // um mês por chamada: cada leitura do WK termina antes do limite de tempo do servidor
+    queryFn: async () => {
+      const meses = mesesDoPeriodo(periodo[0], periodo[1]);
+      const lista = new Map<string, NotaLinha>();
+      const avisos = new Set<string>();
+      const atualizar = atualizarAgora.current;
+      atualizarAgora.current = false;
+      let lidoEm = "";
+      for (const [i, [a, b]] of meses.entries()) {
+        setProgresso(meses.length > 1 ? `mês ${i + 1} de ${meses.length}` : "");
+        const r = await listarNotasWk({ data: { inicio: a, fim: b, atualizar } });
+        for (const x of r.notas) lista.set(x.id, x);
+        r.avisos.forEach((v) => avisos.add(v));
+        lidoEm = r.lidoEm;
+      }
+      setProgresso("");
+      return { notas: [...lista.values()], avisos: [...avisos], lidoEm };
+    },
     retry: false,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30 * 60 * 1000,
   });
 
   // filtros locais (sem ir ao WK de novo)
@@ -111,7 +135,67 @@ function Pagina() {
   };
   const [aberta, setAberta] = useState<NotaLinha | null>(null);
 
-  const todas = q.data?.notas ?? [];
+  const [grupo, setGrupo] = useEstadoSalvo<GrupoNota>("grupo", "produtivas");
+  const lidas = q.data?.notas ?? [];
+  const contagemGrupo = useMemo(() => {
+    const c: Record<string, number> = {};
+    for (const n of lidas) c[n.grupo] = (c[n.grupo] ?? 0) + 1;
+    return c;
+  }, [lidas]);
+
+  // Devoluções: dados da nota de venda devolvida (lidos do WK pelo número da NF de origem)
+  const numerosDevolvidos = useMemo(
+    () =>
+      grupo !== "devolucoes"
+        ? []
+        : [
+            ...new Set(
+              lidas
+                .filter((n) => n.grupo === "devolucoes" && n.tipoDevolucao === "Devolução de venda")
+                .flatMap((n) => n.nfOrigem.split(",").map((x) => Number(x.trim())))
+                .filter((x) => x > 0),
+            ),
+          ].sort((a, b) => a - b),
+    [lidas, grupo],
+  );
+  const devolvidas = useQuery({
+    queryKey: ["nf-devolvidas", numerosDevolvidos.join(",")],
+    enabled: numerosDevolvidos.length > 0,
+    retry: false,
+    staleTime: 30 * 60 * 1000,
+    queryFn: async () => {
+      const out: Record<number, NotaDevolvida | null> = {};
+      let faltam = numerosDevolvidos;
+      for (let volta = 0; faltam.length && volta < 20; volta++) {
+        const r = await notasDevolvidasWk({ data: { numeros: faltam.slice(0, 60) } });
+        Object.assign(out, r);
+        faltam = faltam.filter((n) => !(n in out));
+      }
+      return out;
+    },
+  });
+
+  const todas = useMemo(
+    () =>
+      lidas
+        .filter((n) => n.grupo === grupo)
+        .map((n) => {
+          if (grupo !== "devolucoes") return n;
+          const o = devolvidas.data?.[Number(n.nfOrigem.split(",")[0])];
+          const dias =
+            o?.data && n.data
+              ? Math.round((Date.parse(n.data) - Date.parse(o.data)) / 86_400_000)
+              : null;
+          return {
+            ...n,
+            devData: o?.data ?? null,
+            devValor: o?.valor ?? null,
+            devPedido: o?.pedidos ?? "",
+            devDias: dias,
+          };
+        }),
+    [lidas, grupo, devolvidas.data],
+  );
   const opcoes = useMemo(() => {
     const u = (k: keyof NotaLinha) =>
       [...new Set(todas.map((n) => String(n[k] ?? "")).filter(Boolean))].sort();
@@ -212,7 +296,52 @@ function Pagina() {
     { key: "cfop", label: "CFOP", sort: true },
     { key: "representante", label: "Representante", sort: true },
     { key: "pedidos", label: "Pedido" },
-    { key: "nfOrigem", label: "NF origem (dev.)", sort: true },
+    ...(grupo === "devolucoes"
+      ? ([
+          {
+            key: "emitidaPor",
+            label: "Emitida por",
+            sort: true,
+            render: (r) => (
+              <Selo tom={r["emitidaPor"] === "Cliente" ? "aviso" : "neutro"}>
+                {String(r["emitidaPor"] ?? "")}
+              </Selo>
+            ),
+          },
+          {
+            key: "dataEntrada",
+            label: "Entrada (lançamento)",
+            sort: true,
+            render: (r) => (r["dataEntrada"] ? dataBR(r["dataEntrada"]) : "—"),
+          },
+          { key: "tipoDevolucao", label: "Tipo de devolução", sort: true },
+          { key: "nfOrigem", label: "NF devolvida", sort: true, className: "font-medium" },
+          {
+            key: "devData",
+            label: "Emissão da NF devolvida",
+            sort: true,
+            render: (r) =>
+              r["nfOrigem"] ? (devolvidas.isLoading ? "…" : dataBR(r["devData"])) : "—",
+          },
+          {
+            key: "devValor",
+            label: "Valor da NF devolvida",
+            sort: true,
+            align: "right",
+            render: (r) =>
+              r["devValor"] === null || r["devValor"] === undefined ? "—" : brl2(r["devValor"]),
+          },
+          { key: "devPedido", label: "Pedido da NF devolvida" },
+          {
+            key: "devDias",
+            label: "Dias até devolver",
+            sort: true,
+            align: "right",
+            render: (r) =>
+              r["devDias"] === null || r["devDias"] === undefined ? "—" : String(r["devDias"]),
+          },
+        ] as Coluna[])
+      : []),
     { key: "historico", label: "Histórico", className: "min-w-[220px]" },
     { key: "transportadora", label: "Transportadora", sort: true },
     { key: "fretePorConta", label: "Frete" },
@@ -278,10 +407,13 @@ function Pagina() {
             <div className="flex gap-2">
               <Button
                 variant="outline"
-                onClick={() => setForcar((f) => f + 1)}
+                onClick={() => {
+                  atualizarAgora.current = true;
+                  void q.refetch();
+                }}
                 disabled={q.isFetching}
               >
-                {q.isFetching ? "Lendo o WK…" : "Atualizar"}
+                {q.isFetching ? `Lendo o WK…${progresso ? ` (${progresso})` : ""}` : "Atualizar"}
               </Button>
               <Button variant="outline" onClick={exportarCsv} disabled={!ordenadas.length}>
                 Exportar CSV
@@ -355,6 +487,22 @@ function Pagina() {
             <span className="font-mono text-xs">{q.data.avisos.join(", ")}</span>
           </div>
         ) : null}
+
+        <Abas<GrupoNota>
+          abas={GRUPOS.map((g) => ({
+            key: g.key,
+            label: `${g.label} (${contagemGrupo[g.key] ?? 0})`,
+          }))}
+          valor={grupo}
+          onChange={(g) => {
+            setGrupo(g);
+            setPage(0);
+            setAberta(null);
+          }}
+        />
+        <p className="-mt-2 text-xs text-muted-foreground">
+          {GRUPOS.find((g) => g.key === grupo)?.descricao}
+        </p>
 
         <KpiGrid>
           <Kpi label="Notas" value={q.isLoading ? "…" : n0(kpi.notas)} hint="no filtro" />
@@ -522,6 +670,10 @@ function Pagina() {
                 <CampoDetalhe label="Representante">{aberta.representante}</CampoDetalhe>
                 <CampoDetalhe label="Pedido">{aberta.pedidos}</CampoDetalhe>
                 <CampoDetalhe label="NF de origem (devolução)">{aberta.nfOrigem}</CampoDetalhe>
+                <CampoDetalhe label="Emitida por">
+                  {aberta.emitidaPor}
+                  {aberta.dataEntrada ? ` · lançada em ${dataBR(aberta.dataEntrada)}` : ""}
+                </CampoDetalhe>
                 <CampoDetalhe label="Valor total">{brl2(aberta.valorTotal)}</CampoDetalhe>
                 <CampoDetalhe label="Chave de acesso">
                   <span className="break-all font-mono text-[11px]">{aberta.chave}</span>

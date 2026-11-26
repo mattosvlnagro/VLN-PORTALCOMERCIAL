@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
+import { useEstadoSalvo } from "@/lib/estado-salvo";
 import { PageGuard } from "@/components/page-guard";
 import {
   Abas,
@@ -19,6 +20,7 @@ import {
 } from "@/components/painel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { mesesDoPeriodo } from "@/lib/periodo";
 import { listarPedidosWk } from "@/lib/pedidos.functions";
 import { CampoDetalhe, DetalheWk } from "@/components/detalhe-wk";
 import type { PedidoLinha } from "@/lib/pedidos.server";
@@ -120,20 +122,40 @@ const tomSituacao = (p: PedidoLinha) =>
 /* ------------------------------ página ------------------------------ */
 
 function Pagina() {
-  const [rascunho, setRascunho] = useState<[string, string]>(ATALHOS[2]!.periodo());
-  const [periodo, setPeriodo] = useState<[string, string]>(rascunho);
-  const [forcar, setForcar] = useState(0);
+  // período e abas ficam guardados ao trocar de página (e os dados lidos ficam no cache por 1 hora)
+  const [periodo, setPeriodo] = useEstadoSalvo<[string, string]>("periodo", () =>
+    ATALHOS[2]!.periodo(),
+  );
+  const [rascunho, setRascunho] = useState<[string, string]>(periodo);
+  const atualizarAgora = useRef(false);
+  const [progresso, setProgresso] = useState("");
 
   const q = useQuery({
-    queryKey: ["pedidos-wk", periodo[0], periodo[1], forcar],
-    queryFn: () =>
-      listarPedidosWk({ data: { inicio: periodo[0], fim: periodo[1], atualizar: forcar > 0 } }),
+    queryKey: ["pedidos-wk", periodo[0], periodo[1]],
+    // um mês por chamada: cada leitura do WK termina antes do limite de tempo do servidor
+    queryFn: async () => {
+      const meses = mesesDoPeriodo(periodo[0], periodo[1]);
+      const lista = new Map<string, PedidoLinha>();
+      const avisos = new Set<string>();
+      const atualizar = atualizarAgora.current;
+      atualizarAgora.current = false;
+      let lidoEm = "";
+      for (const [i, [a, b]] of meses.entries()) {
+        setProgresso(meses.length > 1 ? `mês ${i + 1} de ${meses.length}` : "");
+        const r = await listarPedidosWk({ data: { inicio: a, fim: b, atualizar } });
+        for (const x of r.pedidos) lista.set(x.id, x);
+        r.avisos.forEach((v) => avisos.add(v));
+        lidoEm = r.lidoEm;
+      }
+      setProgresso("");
+      return { pedidos: [...lista.values()], avisos: [...avisos], lidoEm };
+    },
     retry: false,
-    staleTime: 5 * 60 * 1000,
+    staleTime: 30 * 60 * 1000,
   });
 
-  const [linha, setLinha] = useState<Linha>("Granel");
-  const [aba, setAba] = useState<Aba>("todos");
+  const [linha, setLinha] = useEstadoSalvo<Linha>("linha", "Granel");
+  const [aba, setAba] = useEstadoSalvo<Aba>("aba", "todos");
   const [situacao, setSituacao] = useState("");
   const [busca, setBusca] = useState("");
   const [aberto, setAberto] = useState<PedidoLinha | null>(null);
@@ -417,10 +439,13 @@ function Pagina() {
             <div className="flex gap-2">
               <Button
                 variant="outline"
-                onClick={() => setForcar((f) => f + 1)}
+                onClick={() => {
+                  atualizarAgora.current = true;
+                  void q.refetch();
+                }}
                 disabled={q.isFetching}
               >
-                {q.isFetching ? "Lendo o WK…" : "Atualizar"}
+                {q.isFetching ? `Lendo o WK…${progresso ? ` (${progresso})` : ""}` : "Atualizar"}
               </Button>
               <Button variant="outline" onClick={exportarCsv} disabled={!ordenados.length}>
                 Exportar CSV

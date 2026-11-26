@@ -116,17 +116,105 @@ const VIA: Record<string, string> = {
   Ferroviario: "Ferroviário",
 };
 
-export async function detalhe(tipo: "nota" | "pedido", id: string): Promise<Detalhe> {
+/** Lançamento de entrada (nota emitida por terceiro) no mesmo formato da nota fiscal. */
+function deEntrada(e: Record<string, unknown>): Bruto {
+  type Ent = {
+    dataEmissao?: string;
+    complemento?: {
+      observacoesGerais?: string;
+      observacoesInteresseFisco?: string;
+      observacoesLancamentoFiscal?: string;
+    } | null;
+    condicaoPagamento?: { id?: string; parcelas?: Record<string, unknown>[] | null } | null;
+    transporte?: {
+      idTransportadora?: string | null;
+      fretePorConta?: string;
+      viaTransporte?: string;
+      volume?: {
+        quantidade?: number;
+        especie?: string;
+        pesoBruto?: number;
+        pesoLiquido?: number;
+      } | null;
+      veiculos?:
+        | {
+            placaVeiculo?: string | null;
+            ufVeiculo?: string | null;
+            placa?: string | null;
+            uf?: string | null;
+          }[]
+        | null;
+    } | null;
+    total?: { valorTotal?: number } | null;
+    itens?:
+      | {
+          produtoServico?: { id?: string } | null;
+          quantidade?: number;
+          valorUnitario?: number;
+          valorTotal?: number;
+          complemento?: string;
+        }[]
+      | null;
+  };
+  const x = e as Ent;
+  const obs = [x.complemento?.observacoesGerais, x.complemento?.observacoesLancamentoFiscal]
+    .filter((t) => t && t.trim())
+    .join("\n");
+  const num = (v: unknown) => (typeof v === "number" ? v : Number(v) || 0);
+  return {
+    ...(x.dataEmissao ? { dataEmissao: x.dataEmissao } : {}),
+    observacao: obs,
+    complemento: {
+      informacoesAdicionais: [],
+      informacoesAdicionaisFisco: x.complemento?.observacoesInteresseFisco ?? null,
+    },
+    faturamento: {
+      valorTotalAPagar: x.total?.valorTotal ?? 0,
+      idCondicaoPagamento: x.condicaoPagamento?.id ?? null,
+      parcelas: (x.condicaoPagamento?.parcelas ?? []).map((p, k) => ({
+        numeroParcela: num(p["numeroParcela"] ?? p["numero"] ?? k + 1),
+        dataVencimento: String(p["dataVencimento"] ?? p["vencimento"] ?? ""),
+        valor: num(p["valor"]),
+        observacoes: String(p["observacoes"] ?? ""),
+      })),
+    },
+    transporte: {
+      ...(x.transporte?.fretePorConta ? { fretePorConta: x.transporte.fretePorConta } : {}),
+      idTransportadora: x.transporte?.idTransportadora ?? null,
+      ...(x.transporte?.viaTransporte ? { viaTransporte: x.transporte.viaTransporte } : {}),
+      veiculos: (x.transporte?.veiculos ?? []).map((v) => ({
+        placaVeiculo: v.placaVeiculo ?? v.placa ?? null,
+        ufVeiculo: v.ufVeiculo ?? v.uf ?? null,
+      })),
+    },
+    volume: x.transporte?.volume ?? null,
+    total: { valorTotalNotaFiscal: x.total?.valorTotal ?? 0 },
+    itens: (x.itens ?? []).map((i) => ({
+      produtoServico: i.produtoServico ?? null,
+      quantidadeVenda: i.quantidade ?? 0,
+      valorUnitario: i.valorUnitario ?? 0,
+      valorTotal: i.valorTotal ?? 0,
+      complemento: i.complemento ?? "",
+    })),
+  };
+}
+
+export async function detalhe(tipo: "nota" | "pedido" | "entrada", id: string): Promise<Detalhe> {
   if (!/^\d+$/.test(id)) throw new Error("Id inválido.");
   const rota =
-    tipo === "nota" ? `/api/comercial/v1/nota-fiscal/${id}` : `/api/comercial/v1/pedido/${id}`;
+    tipo === "nota"
+      ? `/api/comercial/v1/nota-fiscal/${id}`
+      : tipo === "pedido"
+        ? `/api/comercial/v1/pedido/${id}`
+        : `/api/compras/v1/registro-entrada/${id}`;
   const r = await wkGet<Bruto | Bruto[]>(rota);
   const bruto = Array.isArray(r.dados) ? r.dados[0] : r.dados;
   if (!bruto)
     throw new Error(
-      tipo === "nota" ? "Nota não encontrada no WK." : "Pedido não encontrado no WK.",
+      tipo === "pedido" ? "Pedido não encontrado no WK." : "Nota não encontrada no WK.",
     );
-  const d = camel<Bruto>(bruto);
+  const d =
+    tipo === "entrada" ? deEntrada(camel<Record<string, unknown>>(bruto)) : camel<Bruto>(bruto);
   const avisos: string[] = [];
 
   // observações (informações adicionais da nota / observação do pedido)
