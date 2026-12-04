@@ -36,6 +36,7 @@ import {
   type ClienteDestino,
   type Remessa,
 } from "@/lib/remessa.functions";
+import { listarChamados, marcarChamados, type AlvoChamado } from "@/lib/chamados.functions";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   component: Pagina,
@@ -199,6 +200,22 @@ function Pagina() {
     retry: false,
   });
   const remessas = useMemo(() => remessasQ.data ?? {}, [remessasQ.data]);
+  // cargas com veículo já chamado (saem do mapa)
+  const chamadosQ = useQuery({
+    queryKey: ["pedidos-chamado"],
+    queryFn: () => listarChamados(),
+    staleTime: 30_000,
+    retry: false,
+  });
+  const chamados = useMemo(() => chamadosQ.data ?? {}, [chamadosQ.data]);
+  const marcarNoMapa = useCallback(
+    async (alvos: AlvoChamado[], marcar: boolean) => {
+      if (!alvos.length) return;
+      await marcarChamados({ data: { alvos, marcar } });
+      await queryClient.invalidateQueries({ queryKey: ["pedidos-chamado"] });
+    },
+    [queryClient],
+  );
   const { access } = useAccess();
   const podeEditarRemessa = Boolean(
     access?.isAdmin ||
@@ -730,6 +747,9 @@ function Pagina() {
             pedidos={paraMapa}
             linhaInicial={linha === "Todos" ? "Ambos" : linha}
             onFechar={fecharMapa}
+            chamados={chamados}
+            podeMarcar={podeEditarRemessa || Boolean(access?.editPages.includes("wk_programacao"))}
+            onMarcar={marcarNoMapa}
           />
         ) : null}
 
