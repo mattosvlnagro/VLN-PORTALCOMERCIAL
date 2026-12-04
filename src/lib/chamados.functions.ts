@@ -11,12 +11,16 @@ export interface Chamado {
   cliente: string;
   por: string;
   em: string;
+  toneladas: number | null; // null = saldo todo
+  pendenteBase: number | null; // saldo (t) do pedido quando foi marcado
 }
 export interface AlvoChamado {
   pedidoId: string;
   categoria: "Granel" | "Gordura";
   pedidoNumero?: string;
   cliente?: string;
+  toneladas?: number | null; // parcial; null/ausente = saldo todo
+  pendenteBase?: number | null;
 }
 
 const txt = (v: unknown, max: number) =>
@@ -43,7 +47,7 @@ export const listarChamados = createServerFn({ method: "GET" }).handler(async ()
   const { sb } = await sbDoUsuario();
   const { data, error } = await sb
     .from("pedidos_chamado")
-    .select("pedido_id, categoria, pedido_numero, cliente, chamado_por_email, chamado_em");
+    .select("*");
   if (error) {
     if (/relation .* does not exist|Could not find the table/i.test(error.message ?? ""))
       return {} as Record<string, Chamado>;
@@ -58,6 +62,8 @@ export const listarChamados = createServerFn({ method: "GET" }).handler(async ()
       cliente: String(x.cliente ?? ""),
       por: String(x.chamado_por_email ?? ""),
       em: String(x.chamado_em ?? ""),
+      toneladas: x.toneladas == null ? null : Number(x.toneladas),
+      pendenteBase: x.pendente_base == null ? null : Number(x.pendente_base),
     };
     r[`${c.pedidoId}|${c.categoria}`] = c;
   }
@@ -74,6 +80,14 @@ export const marcarChamados = createServerFn({ method: "POST" })
         categoria: a?.categoria === "Gordura" ? ("Gordura" as const) : ("Granel" as const),
         pedidoNumero: txt(a?.pedidoNumero, 40),
         cliente: txt(a?.cliente, 200),
+        toneladas:
+          a?.toneladas != null && Number(a.toneladas) > 0
+            ? Math.round(Number(a.toneladas) * 1000) / 1000
+            : null,
+        pendenteBase:
+          a?.pendenteBase != null && Number.isFinite(Number(a.pendenteBase))
+            ? Math.round(Number(a.pendenteBase) * 1000) / 1000
+            : null,
       }))
       .filter((a) => a.pedidoId);
     if (!alvos.length) throw new Error("Nenhuma carga informada.");
@@ -91,6 +105,8 @@ export const marcarChamados = createServerFn({ method: "POST" })
           cliente: a.cliente || null,
           chamado_por_email: email || null,
           chamado_em: new Date().toISOString(),
+          toneladas: a.toneladas,
+          pendente_base: a.pendenteBase,
         })),
       );
       if (error) erroSb(error);

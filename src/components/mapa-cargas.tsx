@@ -31,6 +31,9 @@ interface PedidoPonto {
   remessaDe: string; // pedido de outro cliente entregue aqui (remessa)
   situacao: string;
   chamado: Chamado | null; // veículo já chamado para esta carga
+  saldo: number; // t pendentes no WK
+  jaChamado: number; // t com veículo chamado e ainda não faturadas
+  chamadoTotal: boolean; // veículo chamado para o saldo todo
 }
 export interface Ponto {
   chave: string;
@@ -44,6 +47,7 @@ export interface Ponto {
   toneladas: number;
   atrasado: boolean;
   chamado: boolean; // todos os pedidos do ponto com veículo chamado
+  jaChamado: number; // t chamadas (parcial) que ainda aparecem no ponto
 }
 
 const norm = (s: string) =>
@@ -71,6 +75,19 @@ const esc = (s: string) =>
     /[&<>"']/g,
     (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!,
   );
+
+/**
+ * Toneladas com veículo chamado que ainda não viraram NF.
+ * O que foi faturado depois da marcação (saldo caiu) já saiu do saldo do WK, então é descontado.
+ */
+function chamadoEfetivo(p: PedidoPonto): { jaChamado: number; total: boolean } {
+  const c = p.chamado;
+  if (!c) return { jaChamado: 0, total: false };
+  if (c.toneladas == null) return { jaChamado: p.saldo, total: true };
+  const faturadoDepois = Math.max(0, (c.pendenteBase ?? p.saldo) - p.saldo);
+  const ja = Math.max(0, c.toneladas - faturadoDepois);
+  return { jaChamado: Math.min(ja, p.saldo), total: ja >= p.saldo - 0.01 };
+}
 
 /** Agrupa o saldo pendente dos pedidos em pontos do mapa. */
 function montarPontos(
@@ -105,6 +122,7 @@ function montarPontos(
           toneladas: 0,
           atrasado: false,
           chamado: false,
+          jaChamado: 0,
         };
         m.set(chave, pt);
       }
@@ -129,6 +147,9 @@ function montarPontos(
         remessaDe: (p as PedidoLinha & { remessaDe?: string }).remessaDe ?? "",
         situacao: p.situacao || "—",
         chamado: chamados[`${p.id}|${cat}`] ?? null,
+        saldo: t,
+        jaChamado: 0,
+        chamadoTotal: false,
       });
       pt.toneladas += t;
       if (p.diasAtraso !== null) pt.atrasado = true;
@@ -175,21 +196,25 @@ function popupHtml(pt: Ponto, podeMarcar: boolean) {
         p.diasAtraso !== null
           ? ` <span style="color:#B3261E;font-weight:600">· ${p.diasAtraso} d de atraso</span>`
           : "";
-      return `<div style="margin-top:8px"><div style="font-weight:600">Pedido ${esc(p.numero)} <span style="font-weight:400;color:#64748b">· entrega ${dataBr(p.entrega)}</span>${atraso}</div>${p.remessaDe ? `<div style="font-size:11px;color:#B45309;font-weight:600">Remessa de ${esc(p.remessaDe)}</div>` : ""}<div style="font-size:11px;color:#64748b">${esc(p.situacao)}${p.chamado ? ` · <b style="color:#15803D">veículo chamado em ${dataHora(p.chamado.em)}</b>` : ""}</div><table style="width:100%;font-size:12px">${itens}</table></div>`;
+      return `<div style="margin-top:8px"><div style="font-weight:600">Pedido ${esc(p.numero)} <span style="font-weight:400;color:#64748b">· entrega ${dataBr(p.entrega)}</span>${atraso}</div>${p.remessaDe ? `<div style="font-size:11px;color:#B45309;font-weight:600">Remessa de ${esc(p.remessaDe)}</div>` : ""}<div style="font-size:11px;color:#64748b">${esc(p.situacao)}${p.chamado && (p.chamadoTotal || p.jaChamado > 0.001) ? ` · <b style="color:#15803D">${p.chamadoTotal ? "veículo chamado" : `${nf(p.jaChamado)} t chamadas`} em ${dataHora(p.chamado.em)}</b>` : ""}</div><table style="width:100%;font-size:12px">${itens}</table></div>`;
     })
     .join("");
   return `<div style="min-width:260px;max-width:360px;font-family:inherit">
     <div style="display:flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:50%;background:${COR[pt.categoria]}"></span><span style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#64748b">${pt.categoria}</span></div>
     <div style="font-size:14px;font-weight:700;margin-top:2px">${esc(pt.cliente)}</div>
-    <div style="color:#64748b">${esc(pt.municipio)}/${esc(pt.uf)} · <b style="color:#0f172a">${nf(pt.toneladas)} t</b> a entregar</div>
+    <div style="color:#64748b">${esc(pt.municipio)}/${esc(pt.uf)} · <b style="color:#0f172a">${nf(pt.toneladas)} t</b> ${pt.chamado ? "com veículo chamado" : "a chamar"}${pt.jaChamado > 0.001 ? ` · <b style="color:#15803D">${nf(pt.jaChamado)} t já chamadas</b>` : ""}</div>
     <div style="max-height:260px;overflow:auto">${linhas}</div>
     ${
       podeMarcar
-        ? `<button type="button" data-chamado="${pt.chamado ? "0" : "1"}" style="margin-top:10px;width:100%;display:flex;align-items:center;justify-content:center;gap:6px;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;${
-            pt.chamado
-              ? "border:1px solid #CBD5E1;background:#fff;color:#334155"
-              : "border:1px solid #15803D;background:#15803D;color:#fff"
-          }">${pt.chamado ? "Desmarcar veículo chamado" : "Marcar veículo chamado (tira do mapa)"}</button>`
+        ? pt.chamado
+          ? `<button type="button" data-acao="desmarcar" style="margin-top:10px;width:100%;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid #CBD5E1;background:#fff;color:#334155">Desmarcar veículo chamado</button>`
+          : `<div style="margin-top:10px;display:flex;gap:6px;align-items:center">
+              <input data-t type="number" min="0" step="0.5" value="${Math.round(pt.toneladas * 100) / 100}" style="width:80px;padding:4px 6px;border:1px solid #CBD5E1;border-radius:6px;font-size:12px" title="Toneladas do veículo chamado (menos que o total = entrega parcial)" />
+              <span style="font-size:12px;color:#64748b">t</span>
+              <button type="button" data-acao="marcar" style="flex:1;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid #15803D;background:#15803D;color:#fff">Marcar veículo chamado</button>
+            </div>
+            <div style="font-size:11px;color:#64748b;margin-top:3px">Menos que ${nf(pt.toneladas)} t = entrega parcial (o resto fica no mapa)</div>
+            ${pt.jaChamado > 0.001 ? `<button type="button" data-acao="desmarcar" style="margin-top:6px;width:100%;padding:4px 10px;border-radius:6px;font-size:11px;cursor:pointer;border:1px solid #CBD5E1;background:#fff;color:#334155">Desmarcar as ${nf(pt.jaChamado)} t já chamadas</button>` : ""}`
         : ""
     }
   </div>`;
@@ -220,6 +245,7 @@ export function MapaCargas({
   const [verChamados, setVerChamados] = useState(false);
   const [marcando, setMarcando] = useState("");
   const [erroMarcar, setErroMarcar] = useState("");
+  const [parcial, setParcial] = useState<{ chave: string; t: string } | null>(null);
   const ajustarVista = useRef(true);
   const caixa = useRef<HTMLDivElement>(null);
   const mapa = useRef<LMap | null>(null);
@@ -264,16 +290,27 @@ export function MapaCargas({
     () =>
       todosPontos
         .map((pt): Ponto | null => {
-          const ps = pt.pedidos.filter(
-            (p) => (!situacoes.size || situacoes.has(p.situacao)) && (verChamados || !p.chamado),
-          );
+          const ps = pt.pedidos
+            .filter((p) => !situacoes.size || situacoes.has(p.situacao))
+            .map((p): PedidoPonto => {
+              const { jaChamado, total } = chamadoEfetivo(p);
+              return {
+                ...p,
+                jaChamado,
+                chamadoTotal: total,
+                // no mapa entra só o que falta chamar (ou o saldo todo, se mostrando os chamados)
+                toneladas: total ? p.saldo : Math.max(0, p.saldo - jaChamado),
+              };
+            })
+            .filter((p) => verChamados || !p.chamadoTotal);
           if (!ps.length) return null;
           return {
             ...pt,
             pedidos: ps,
             toneladas: ps.reduce((s, p) => s + p.toneladas, 0),
-            atrasado: ps.some((p) => p.diasAtraso !== null && !p.chamado),
-            chamado: ps.every((p) => p.chamado),
+            atrasado: ps.some((p) => p.diasAtraso !== null && !p.chamadoTotal),
+            chamado: ps.every((p) => p.chamadoTotal),
+            jaChamado: ps.reduce((s, p) => s + (p.chamadoTotal ? 0 : p.jaChamado), 0),
           };
         })
         .filter((p): p is Ponto => p !== null),
@@ -288,25 +325,48 @@ export function MapaCargas({
     ajustarVista.current = true;
   }, [linha, situacoes]);
 
-  async function marcar(pt: Ponto, valor: boolean) {
+  /**
+   * Marca veículo chamado. `toneladas` (parcial) é distribuída pelos pedidos do ponto, do de
+   * entrega mais antiga para o mais novo; sem ela, marca o saldo todo. Desmarcar limpa o ponto.
+   */
+  async function marcar(pt: Ponto, valor: boolean, toneladas?: number) {
     setMarcando(pt.chave);
     setErroMarcar("");
     try {
-      await onMarcar(
-        pt.pedidos
-          .filter((p) => Boolean(p.chamado) !== valor)
-          .map((p) => ({
-            pedidoId: p.id,
-            categoria: pt.categoria,
-            pedidoNumero: p.numero,
-            cliente: pt.cliente,
-          })),
-        valor,
-      );
+      if (!valor) {
+        await onMarcar(
+          pt.pedidos
+            .filter((p) => p.chamado)
+            .map((p) => ({ pedidoId: p.id, categoria: pt.categoria })),
+          false,
+        );
+        return;
+      }
+      const abertos = pt.pedidos
+        .filter((p) => !p.chamadoTotal && p.toneladas > 0.001)
+        .sort((x, y) => (x.entrega ?? "9999").localeCompare(y.entrega ?? "9999"));
+      let resta = toneladas == null ? Infinity : toneladas;
+      const alvos: AlvoChamado[] = [];
+      for (const p of abertos) {
+        if (resta <= 0.001) break;
+        const pega = Math.min(resta, p.toneladas);
+        resta -= pega;
+        const tudo = pega >= p.toneladas - 0.01;
+        alvos.push({
+          pedidoId: p.id,
+          categoria: pt.categoria,
+          pedidoNumero: p.numero,
+          cliente: pt.cliente,
+          toneladas: tudo ? null : p.jaChamado + pega,
+          pendenteBase: tudo ? null : p.saldo,
+        });
+      }
+      await onMarcar(alvos, true);
     } catch (e) {
       setErroMarcar(e instanceof Error ? e.message : String(e));
     } finally {
       setMarcando("");
+      setParcial(null);
     }
   }
   const marcarRef = useRef(marcar);
@@ -384,13 +444,24 @@ export function MapaCargas({
       mk.on("click", () => setSel(pt.chave));
       // botão "veículo chamado" dentro do card do ponto
       mk.on("popupopen", (ev) => {
-        const bt = ev.popup.getElement()?.querySelector<HTMLButtonElement>("button[data-chamado]");
-        if (!bt) return;
-        bt.onclick = () => {
-          bt.disabled = true;
-          bt.textContent = "Salvando…";
-          void marcarRef.current(pt, bt.dataset["chamado"] === "1").then(() => mk.closePopup());
-        };
+        const el = ev.popup.getElement();
+        if (!el) return;
+        el.querySelectorAll<HTMLButtonElement>("button[data-acao]").forEach((bt) => {
+          bt.onclick = () => {
+            const marcarAgora = bt.dataset["acao"] === "marcar";
+            const campo = el.querySelector<HTMLInputElement>("input[data-t]");
+            const t = campo ? Number(campo.value.replace(",", ".")) : NaN;
+            if (marcarAgora && !(t > 0)) {
+              campo?.focus();
+              return;
+            }
+            bt.disabled = true;
+            bt.textContent = "Salvando…";
+            void marcarRef
+              .current(pt, marcarAgora, marcarAgora && t < pt.toneladas - 0.01 ? t : undefined)
+              .then(() => mk.closePopup());
+          };
+        });
       });
       g.addLayer(mk);
       marcadores.current.set(pt.chave, mk);
@@ -632,35 +703,85 @@ export function MapaCargas({
                                 ? ` · ${dataHora(pt.pedidos[0].chamado.em)}`
                                 : ""}
                             </span>
+                          ) : pt.jaChamado > 0.001 ? (
+                            <span className="inline-flex items-center gap-1 text-xs font-medium text-[#15803D]">
+                              <Check className="h-3.5 w-3.5" />
+                              {nf(pt.jaChamado)} t já chamadas · faltam {nf(pt.toneladas)} t
+                            </span>
                           ) : null}
                           {podeMarcar ? (
-                            <button
-                              type="button"
-                              disabled={marcando === pt.chave}
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                void marcar(pt, !pt.chamado);
-                              }}
-                              className={`ml-auto inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs disabled:opacity-50 ${
-                                pt.chamado
-                                  ? "hover:bg-muted"
-                                  : "border-[#15803D] text-[#15803D] hover:bg-[#15803D]/10"
-                              }`}
-                              title={
-                                pt.chamado
-                                  ? "Volta a mostrar esta carga no mapa"
-                                  : "Marca que o veículo já foi chamado e tira a carga do mapa"
-                              }
-                            >
-                              <Truck className="h-3.5 w-3.5" />
-                              {marcando === pt.chave
-                                ? "Salvando…"
-                                : pt.chamado
-                                  ? "Desmarcar"
-                                  : "Veículo chamado"}
-                            </button>
+                            <div className="ml-auto flex items-center gap-1">
+                              {pt.chamado || pt.jaChamado > 0.001 ? (
+                                <button
+                                  type="button"
+                                  disabled={marcando === pt.chave}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void marcar(pt, false);
+                                  }}
+                                  className="rounded-md border px-2 py-0.5 text-xs hover:bg-muted disabled:opacity-50"
+                                  title="Apaga o veículo chamado deste ponto"
+                                >
+                                  Desmarcar
+                                </button>
+                              ) : null}
+                              {!pt.chamado ? (
+                                <button
+                                  type="button"
+                                  disabled={marcando === pt.chave}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setParcial({
+                                      chave: pt.chave,
+                                      t: String(Math.round(pt.toneladas * 100) / 100),
+                                    });
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-md border border-[#15803D] px-2 py-0.5 text-xs text-[#15803D] hover:bg-[#15803D]/10 disabled:opacity-50"
+                                  title="Marca o veículo chamado (saldo todo ou parcial)"
+                                >
+                                  <Truck className="h-3.5 w-3.5" />
+                                  {marcando === pt.chave ? "Salvando…" : "Veículo chamado"}
+                                </button>
+                              ) : null}
+                            </div>
                           ) : null}
                         </div>
+                        {parcial?.chave === pt.chave ? (
+                          <div
+                            className="mt-1.5 flex flex-wrap items-center gap-1.5 rounded-md border bg-secondary/40 p-1.5 text-xs"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <span className="text-muted-foreground">Veículo para</span>
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.5"
+                              autoFocus
+                              value={parcial.t}
+                              onChange={(e) => setParcial({ chave: pt.chave, t: e.target.value })}
+                              className="h-7 w-20 rounded border bg-background px-1.5 text-right"
+                            />
+                            <span className="text-muted-foreground">t de {nf(pt.toneladas)} t</span>
+                            <button
+                              type="button"
+                              className="ml-auto rounded bg-[#15803D] px-2 py-1 font-medium text-white disabled:opacity-50"
+                              disabled={!(Number(parcial.t.replace(",", ".")) > 0)}
+                              onClick={() => {
+                                const t = Number(parcial.t.replace(",", "."));
+                                void marcar(pt, true, t < pt.toneladas - 0.01 ? t : undefined);
+                              }}
+                            >
+                              Confirmar
+                            </button>
+                            <button
+                              type="button"
+                              className="rounded px-1.5 py-1 hover:bg-muted"
+                              onClick={() => setParcial(null)}
+                            >
+                              Cancelar
+                            </button>
+                          </div>
+                        ) : null}
                       </div>
                     </div>
                   </div>
