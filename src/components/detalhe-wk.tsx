@@ -2,7 +2,7 @@
  * Janela de detalhe de uma nota fiscal ou de um pedido (dados lidos do WK ao abrir).
  */
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   Dialog,
   DialogContent,
@@ -11,7 +11,116 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Selo, brl2, dataBR, n0, n2 } from "@/components/painel";
-import { detalheWk } from "@/lib/detalhes.functions";
+import { arquivoNfWk, detalheWk } from "@/lib/detalhes.functions";
+import { Button } from "@/components/ui/button";
+
+/**
+ * Botões do DANFE (PDF) e do XML da NF-e, gerados pelo próprio WK.
+ * "Abrir" mostra o PDF numa nova aba; "Baixar" salva o arquivo.
+ */
+export function ArquivosNf({ id, compacto }: { id: string; compacto?: boolean }) {
+  const [ocupado, setOcupado] = useState<string | null>(null);
+  const [erro, setErro] = useState("");
+  if (!/^\d+$/.test(id)) return null; // devolução emitida pelo cliente: o WK não tem o DANFE
+  async function pegar(formato: "pdf" | "xml", abrir: boolean) {
+    setErro("");
+    // abre a aba antes de esperar o WK (o navegador bloqueia abas abertas depois)
+    const aba = abrir ? window.open("", "_blank") : null;
+    if (aba) aba.document.write("<p style='font-family:sans-serif'>Gerando o DANFE no WK…</p>");
+    setOcupado(formato + (abrir ? "-abrir" : ""));
+    try {
+      const r = await arquivoNfWk({ data: { id, formato } });
+      const bytes = Uint8Array.from(atob(r.base64), (ch) => ch.charCodeAt(0));
+      const url = URL.createObjectURL(
+        new Blob([bytes], { type: formato === "pdf" ? "application/pdf" : "application/xml" }),
+      );
+      if (aba) aba.location.href = url;
+      else {
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = r.nome;
+        a.click();
+      }
+      setTimeout(() => URL.revokeObjectURL(url), 60_000);
+    } catch (e) {
+      aba?.close();
+      setErro(e instanceof Error ? e.message : String(e));
+    } finally {
+      setOcupado(null);
+    }
+  }
+  const tam = compacto ? ("sm" as const) : ("default" as const);
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button size={tam} onClick={() => void pegar("pdf", true)} disabled={Boolean(ocupado)}>
+        {ocupado === "pdf-abrir" ? "Gerando…" : "Abrir DANFE (PDF)"}
+      </Button>
+      <Button
+        size={tam}
+        variant="outline"
+        onClick={() => void pegar("pdf", false)}
+        disabled={Boolean(ocupado)}
+      >
+        {ocupado === "pdf" ? "Baixando…" : "Baixar PDF"}
+      </Button>
+      <Button
+        size={tam}
+        variant="outline"
+        onClick={() => void pegar("xml", false)}
+        disabled={Boolean(ocupado)}
+      >
+        {ocupado === "xml" ? "Baixando…" : "Baixar XML"}
+      </Button>
+      {erro ? <span className="text-xs text-[#B3261E]">{erro}</span> : null}
+    </div>
+  );
+}
+
+/** Link curto "PDF" que abre o DANFE da nota (usado nas tabelas). */
+export function ArquivoNfLink({ id }: { id: string }) {
+  const [ocupado, setOcupado] = useState(false);
+  if (!/^\d+$/.test(id)) return null;
+  return (
+    <button
+      type="button"
+      className="font-medium text-[#1F6B35] hover:underline disabled:opacity-50"
+      disabled={ocupado}
+      onClick={async (ev) => {
+        ev.stopPropagation(); // não abre o detalhe da linha
+        const aba = window.open("", "_blank");
+        aba?.document.write("<p style='font-family:sans-serif'>Gerando o DANFE no WK…</p>");
+        setOcupado(true);
+        try {
+          const r = await arquivoNfWk({ data: { id, formato: "pdf" } });
+          const bytes = Uint8Array.from(atob(r.base64), (ch) => ch.charCodeAt(0));
+          const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+          if (aba) aba.location.href = url;
+          else {
+            // navegador bloqueou a nova aba: baixa o arquivo
+            const link = document.createElement("a");
+            link.href = url;
+            link.download = r.nome;
+            link.click();
+          }
+          setTimeout(() => URL.revokeObjectURL(url), 60_000);
+        } catch (e) {
+          aba?.close();
+          alertaErro(e);
+        } finally {
+          setOcupado(false);
+        }
+      }}
+    >
+      {ocupado ? "Gerando…" : "PDF"}
+    </button>
+  );
+}
+
+function alertaErro(e: unknown) {
+  void import("sonner").then(({ toast }) =>
+    toast.error(e instanceof Error ? e.message : String(e)),
+  );
+}
 
 function Bloco({ titulo, children }: { titulo: string; children: ReactNode }) {
   return (
@@ -69,6 +178,8 @@ export function DetalheWk({
           <DialogTitle>{titulo}</DialogTitle>
           {subtitulo ? <DialogDescription>{subtitulo}</DialogDescription> : null}
         </DialogHeader>
+
+        {tipo === "nota" && id ? <ArquivosNf id={id} /> : null}
 
         {resumo ? <Bloco titulo="Resumo">{resumo}</Bloco> : null}
 

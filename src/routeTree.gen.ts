@@ -18,7 +18,10 @@ import { Route as AuthenticatedCarteiraRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedConexaoWkRouteImport } from './routes/_authenticated/conexao-wk'
 import { Route as AuthenticatedFaturamentoRouteImport } from './routes/_authenticated/faturamento'
 import { Route as AuthenticatedNotasRouteImport } from './routes/_authenticated/notas'
+import { Route as AuthenticatedOrdensRouteImport } from './routes/_authenticated/ordens'
 import { Route as AuthenticatedPedidosRouteImport } from './routes/_authenticated/pedidos'
+import { Route as AuthenticatedProgramacaoRouteImport } from './routes/_authenticated/programacao'
+import { Route as AuthenticatedRelatoriosAvancadosRouteImport } from './routes/_authenticated/relatorios-avancados'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -65,11 +68,28 @@ const AuthenticatedNotasRoute = AuthenticatedNotasRouteImport.update({
   path: '/notas',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedOrdensRoute = AuthenticatedOrdensRouteImport.update({
+  id: '/ordens',
+  path: '/ordens',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedPedidosRoute = AuthenticatedPedidosRouteImport.update({
   id: '/pedidos',
   path: '/pedidos',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedProgramacaoRoute =
+  AuthenticatedProgramacaoRouteImport.update({
+    id: '/programacao',
+    path: '/programacao',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
+const AuthenticatedRelatoriosAvancadosRoute =
+  AuthenticatedRelatoriosAvancadosRouteImport.update({
+    id: '/relatorios-avancados',
+    path: '/relatorios-avancados',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
@@ -80,7 +100,10 @@ export interface FileRoutesByFullPath {
   '/conexao-wk': typeof AuthenticatedConexaoWkRoute
   '/faturamento': typeof AuthenticatedFaturamentoRoute
   '/notas': typeof AuthenticatedNotasRoute
+  '/ordens': typeof AuthenticatedOrdensRoute
   '/pedidos': typeof AuthenticatedPedidosRoute
+  '/programacao': typeof AuthenticatedProgramacaoRoute
+  '/relatorios-avancados': typeof AuthenticatedRelatoriosAvancadosRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
@@ -91,7 +114,10 @@ export interface FileRoutesByTo {
   '/conexao-wk': typeof AuthenticatedConexaoWkRoute
   '/faturamento': typeof AuthenticatedFaturamentoRoute
   '/notas': typeof AuthenticatedNotasRoute
+  '/ordens': typeof AuthenticatedOrdensRoute
   '/pedidos': typeof AuthenticatedPedidosRoute
+  '/programacao': typeof AuthenticatedProgramacaoRoute
+  '/relatorios-avancados': typeof AuthenticatedRelatoriosAvancadosRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -104,7 +130,10 @@ export interface FileRoutesById {
   '/_authenticated/conexao-wk': typeof AuthenticatedConexaoWkRoute
   '/_authenticated/faturamento': typeof AuthenticatedFaturamentoRoute
   '/_authenticated/notas': typeof AuthenticatedNotasRoute
+  '/_authenticated/ordens': typeof AuthenticatedOrdensRoute
   '/_authenticated/pedidos': typeof AuthenticatedPedidosRoute
+  '/_authenticated/programacao': typeof AuthenticatedProgramacaoRoute
+  '/_authenticated/relatorios-avancados': typeof AuthenticatedRelatoriosAvancadosRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -117,7 +146,10 @@ export interface FileRouteTypes {
     | '/conexao-wk'
     | '/faturamento'
     | '/notas'
+    | '/ordens'
     | '/pedidos'
+    | '/programacao'
+    | '/relatorios-avancados'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
@@ -128,7 +160,10 @@ export interface FileRouteTypes {
     | '/conexao-wk'
     | '/faturamento'
     | '/notas'
+    | '/ordens'
     | '/pedidos'
+    | '/programacao'
+    | '/relatorios-avancados'
   id:
     | '__root__'
     | '/'
@@ -140,7 +175,10 @@ export interface FileRouteTypes {
     | '/_authenticated/conexao-wk'
     | '/_authenticated/faturamento'
     | '/_authenticated/notas'
+    | '/_authenticated/ordens'
     | '/_authenticated/pedidos'
+    | '/_authenticated/programacao'
+    | '/_authenticated/relatorios-avancados'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -215,11 +253,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedNotasRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/ordens': {
+      id: '/_authenticated/ordens'
+      path: '/ordens'
+      fullPath: '/ordens'
+      preLoaderRoute: typeof AuthenticatedOrdensRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/pedidos': {
       id: '/_authenticated/pedidos'
       path: '/pedidos'
       fullPath: '/pedidos'
       preLoaderRoute: typeof AuthenticatedPedidosRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/programacao': {
+      id: '/_authenticated/programacao'
+      path: '/programacao'
+      fullPath: '/programacao'
+      preLoaderRoute: typeof AuthenticatedProgramacaoRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/relatorios-avancados': {
+      id: '/_authenticated/relatorios-avancados'
+      path: '/relatorios-avancados'
+      fullPath: '/relatorios-avancados'
+      preLoaderRoute: typeof AuthenticatedRelatoriosAvancadosRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
   }
@@ -231,7 +290,10 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedConexaoWkRoute: typeof AuthenticatedConexaoWkRoute
   AuthenticatedFaturamentoRoute: typeof AuthenticatedFaturamentoRoute
   AuthenticatedNotasRoute: typeof AuthenticatedNotasRoute
+  AuthenticatedOrdensRoute: typeof AuthenticatedOrdensRoute
   AuthenticatedPedidosRoute: typeof AuthenticatedPedidosRoute
+  AuthenticatedProgramacaoRoute: typeof AuthenticatedProgramacaoRoute
+  AuthenticatedRelatoriosAvancadosRoute: typeof AuthenticatedRelatoriosAvancadosRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
@@ -240,7 +302,10 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedConexaoWkRoute: AuthenticatedConexaoWkRoute,
   AuthenticatedFaturamentoRoute: AuthenticatedFaturamentoRoute,
   AuthenticatedNotasRoute: AuthenticatedNotasRoute,
+  AuthenticatedOrdensRoute: AuthenticatedOrdensRoute,
   AuthenticatedPedidosRoute: AuthenticatedPedidosRoute,
+  AuthenticatedProgramacaoRoute: AuthenticatedProgramacaoRoute,
+  AuthenticatedRelatoriosAvancadosRoute: AuthenticatedRelatoriosAvancadosRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

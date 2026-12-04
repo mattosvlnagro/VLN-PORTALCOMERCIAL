@@ -47,6 +47,9 @@ export interface VendaLinha {
   representante: string;
   pedidos: string;
   valor: number;
+  transportadora: string;
+  motorista: string;
+  placas: string;
 }
 
 export interface DevolucaoVenda {
@@ -91,7 +94,7 @@ export const faturamentoMesWk = createServerFn({ method: "POST" })
   )
   .handler(async ({ data }) => {
     const { garanteAcessoWk } = await import("./wk-acesso.server");
-    await garanteAcessoWk("wk_faturamento");
+    await garanteAcessoWk(["wk_faturamento", "wk_relatorios"]);
     const { notasDoPeriodo } = await import("./notas-cache.server");
     const { itensDoIntervalo } = await import("./notas.server");
     // "atualizar" relê o mês só na primeira parte
@@ -102,8 +105,13 @@ export const faturamentoMesWk = createServerFn({ method: "POST" })
       data.atualizar && primeira,
     );
     const itens = data.parte ? await itensDoIntervalo(data.parte[0], data.parte[1]) : null;
+    // peso das embalagens salvo no Supabase (produtos_peso); sem ele valem as regras fixas
+    const { pesosDoSupabase } = await import("./supabase-usuario.server");
+    const pesos = itens ? await pesosDoSupabase() : {};
 
     const vendas: VendaLinha[] = [];
+    // bonificações (CFOP x.910 / x.911): mesma linha da venda, em lista separada
+    const bonificacoes: VendaLinha[] = [];
     const devolucoes: DevolucaoVenda[] = [];
     for (const n of notas) {
       if (n.cancelada) continue;
@@ -131,18 +139,19 @@ export const faturamentoMesWk = createServerFn({ method: "POST" })
       }
       if (!itens || !data.parte) continue;
       if (n.tipo !== "Saída" || n.origem !== "nota" || !n.data) continue;
+      const bonif = n.grupo === "bonificacoes";
       if (n.data < data.parte[0] || n.data > data.parte[1]) continue;
       if (/duplicatas\/\s*titulos negociados/i.test(n.cliente)) continue;
       (itens.get(n.id) ?? []).forEach((i, idx) => {
         const cfop = (i.cfop || n.cfop).replace(/\D/g, "");
-        if (!CFOP_VENDA.has(cfop)) return;
+        if (!bonif && !CFOP_VENDA.has(cfop)) return;
         if (PRODUTOS_FORA.includes(i.produto.trim().toUpperCase())) return;
         const resumo = resumido(i.codigo, i.produto);
         const grupo = grupoVenda(resumo);
         // categoria pela unidade de venda; sem unidade no de-para, pelo grupo do produto
         const categoria = categoriaUnidade(i.unidade) || (grupo === "Outros" ? "" : grupo);
-        if (!categoria) return;
-        vendas.push({
+        if (!categoria && !bonif) return;
+        (bonif ? bonificacoes : vendas).push({
           id: `${n.id}-${idx}`,
           notaId: n.id,
           data: n.data,
@@ -156,7 +165,7 @@ export const faturamentoMesWk = createServerFn({ method: "POST" })
           produto: i.produto,
           unidade: i.unidade,
           quantidade: i.quantidade,
-          kg: kgDoItem(i.codigo, i.produto, i.unidade, i.quantidade, i.valorTotal),
+          kg: kgDoItem(i.codigo, i.produto, i.unidade, i.quantidade, i.valorTotal, pesos[i.codigo]),
           clienteCodigo: n.clienteCodigo,
           cliente: n.cliente,
           cnpj: n.cnpj,
@@ -165,8 +174,11 @@ export const faturamentoMesWk = createServerFn({ method: "POST" })
           representante: n.representante,
           pedidos: n.pedidos,
           valor: i.valorTotal,
+          transportadora: n.transportadora,
+          motorista: n.motorista,
+          placas: n.placas,
         });
       });
     }
-    return { vendas, devolucoes, avisos, lidoEm };
+    return { vendas, bonificacoes, devolucoes, avisos, lidoEm };
   });

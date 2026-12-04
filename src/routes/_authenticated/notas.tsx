@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { jaNoCache } from "@/lib/cache-navegador";
 import { useMemo, useRef, useState } from "react";
 import { useEstadoSalvo } from "@/lib/estado-salvo";
 import { PageGuard } from "@/components/page-guard";
@@ -20,9 +21,14 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { mesesDoPeriodo } from "@/lib/periodo";
-import { listarNotasWk, notasDevolvidasWk, type NotaDevolvida } from "@/lib/notas.functions";
+import {
+  listarNotasWk,
+  notasDevolvidasWk,
+  produtosDasNotasWk,
+  type NotaDevolvida,
+} from "@/lib/notas.functions";
 import { GRUPOS, type GrupoNota } from "@/lib/cfop";
-import { CampoDetalhe, DetalheWk } from "@/components/detalhe-wk";
+import { ArquivoNfLink, CampoDetalhe, DetalheWk } from "@/components/detalhe-wk";
 import type { NotaLinha } from "@/lib/notas.server";
 
 export const Route = createFileRoute("/_authenticated/notas")({
@@ -83,10 +89,18 @@ function Pagina() {
   const atualizarAgora = useRef(false);
   const [progresso, setProgresso] = useState("");
 
+  const queryClient = useQueryClient();
   const q = useQuery({
     queryKey: ["notas-wk", periodo[0], periodo[1]],
     // um mês por chamada: cada leitura do WK termina antes do limite de tempo do servidor
-    queryFn: async () => {
+    queryFn: async ({ queryKey }) => {
+      // F5: usa a cópia guardada no navegador se ainda estiver válida
+      const ja = await jaNoCache<{ notas: NotaLinha[]; avisos: string[]; lidoEm: string }>(
+        queryClient,
+        queryKey,
+        atualizarAgora.current,
+      );
+      if (ja) return ja;
       const meses = mesesDoPeriodo(periodo[0], periodo[1]);
       const lista = new Map<string, NotaLinha>();
       const avisos = new Set<string>();
@@ -104,7 +118,6 @@ function Pagina() {
       return { notas: [...lista.values()], avisos: [...avisos], lidoEm };
     },
     retry: false,
-    staleTime: 30 * 60 * 1000,
   });
 
   // filtros locais (sem ir ao WK de novo)
@@ -118,6 +131,7 @@ function Pagina() {
   const [soDevolucao, setSoDevolucao] = useState(false);
   const [transportadora, setTransportadora] = useState("");
   const [motorista, setMotorista] = useState("");
+  const [produto, setProduto] = useState("");
   // os campos acima são o rascunho; a tela só muda ao clicar em "Filtrar"
   const rascunhoFiltro = {
     tipo,
@@ -130,6 +144,7 @@ function Pagina() {
     soDevolucao,
     transportadora,
     motorista,
+    produto,
   };
   const [filtro, setFiltro] = useState(rascunhoFiltro);
   const alterado = JSON.stringify(rascunhoFiltro) !== JSON.stringify(filtro);
@@ -149,6 +164,7 @@ function Pagina() {
       soDevolucao: false,
       transportadora: "",
       motorista: "",
+      produto: "",
     };
     setTipo("");
     setSituacao("");
@@ -160,6 +176,7 @@ function Pagina() {
     setSoDevolucao(false);
     setTransportadora("");
     setMotorista("");
+    setProduto("");
     setFiltro(vazio);
     setPage(0);
   };
@@ -208,7 +225,6 @@ function Pagina() {
     queryKey: ["nf-devolvidas", numerosDevolvidos.join(",")],
     enabled: numerosDevolvidos.length > 0,
     retry: false,
-    staleTime: 30 * 60 * 1000,
     queryFn: async () => {
       const out: Record<number, NotaDevolvida | null> = {};
       let faltam = numerosDevolvidos;
@@ -221,11 +237,38 @@ function Pagina() {
     },
   });
 
+  // produtos das notas: lidos depois da lista, em partes de 7 dias (os itens são uma leitura pesada)
+  const [progressoProd, setProgressoProd] = useState("");
+  const produtos = useQuery({
+    queryKey: ["produtos-notas", periodo[0], periodo[1]],
+    enabled: Boolean(q.data),
+    retry: false,
+    queryFn: async ({ queryKey }) => {
+      const ja = await jaNoCache<Record<string, string[]>>(queryClient, queryKey);
+      if (ja) return ja;
+      const partes: [string, string][] = [];
+      let d = new Date(`${periodo[0]}T12:00:00`);
+      while (iso(d) <= periodo[1]) {
+        const f = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 6, 12);
+        partes.push([iso(d), iso(f) < periodo[1] ? iso(f) : periodo[1]]);
+        d = new Date(f.getFullYear(), f.getMonth(), f.getDate() + 1, 12);
+      }
+      const out: Record<string, string[]> = {};
+      for (const [i, [a, b]] of partes.entries()) {
+        setProgressoProd(`${i + 1} de ${partes.length}`);
+        Object.assign(out, await produtosDasNotasWk({ data: { inicio: a, fim: b } }));
+      }
+      setProgressoProd("");
+      return out;
+    },
+  });
+
   const todas = useMemo(
     () =>
       lidas
         .filter((n) => n.grupo === grupo)
-        .map((n) => {
+        .map((nota) => {
+          const n = { ...nota, produtos: (produtos.data?.[nota.id] ?? []).join("; ") };
           if (grupo !== "devolucoes")
             return {
               ...n,
@@ -245,7 +288,7 @@ function Pagina() {
             devDias: dias,
           };
         }),
-    [lidas, grupo, devolvidas.data, devolucaoDaNf],
+    [lidas, grupo, devolvidas.data, devolucaoDaNf, produtos.data],
   );
   const opcoes = useMemo(() => {
     const u = (k: keyof NotaLinha) =>
@@ -267,6 +310,9 @@ function Pagina() {
       categoria: u("categoria"),
       transportadora: u("transportadora"),
       motorista: u("motorista"),
+      produto: [...new Set(todas.flatMap((n) => (n.produtos ? n.produtos.split("; ") : [])))].sort(
+        (a, b) => a.localeCompare(b, "pt-BR"),
+      ),
     };
   }, [todas, uf]);
 
@@ -283,6 +329,7 @@ function Pagina() {
           (filtro.categoria === "-" ? !n.categoria : n.categoria === filtro.categoria)) &&
         (!filtro.transportadora || n.transportadora === filtro.transportadora) &&
         (!filtro.motorista || n.motorista === filtro.motorista) &&
+        (!filtro.produto || n.produtos.split("; ").includes(filtro.produto)) &&
         (!filtro.soDevolucao ||
           (grupo === "devolucoes"
             ? true
@@ -304,6 +351,7 @@ function Pagina() {
             n.transportadora,
             n.motorista,
             n.placas,
+            n.produtos,
           ]
             .join(" ")
             .toLowerCase()
@@ -366,6 +414,12 @@ function Pagina() {
     { key: "cfop", label: "CFOP", sort: true },
     { key: "representante", label: "Representante", sort: true },
     { key: "pedidos", label: "Pedido" },
+    {
+      key: "produtos",
+      label: "Produtos",
+      className: "min-w-[220px]",
+      render: (r) => (r["produtos"] ? String(r["produtos"]) : produtos.isFetching ? "…" : "—"),
+    },
     { key: "categoria", label: "Categoria", sort: true },
     ...(grupo !== "devolucoes"
       ? ([
@@ -451,12 +505,19 @@ function Pagina() {
       align: "right",
       render: (r) => brl2(r["valorTotal"]),
     },
+    {
+      key: "danfe",
+      label: "DANFE",
+      render: (r) =>
+        r["origem"] === "nota" && !r["cancelada"] ? <ArquivoNfLink id={String(r["id"])} /> : "",
+    },
   ];
 
   function exportarCsv() {
-    const cab = colunas.map((c) => c.label).concat("Chave de acesso");
+    const colunasCsv = colunas.filter((c) => c.key !== "danfe");
+    const cab = colunasCsv.map((c) => c.label).concat("Chave de acesso");
     const linhas = ordenadas.map((n) =>
-      colunas
+      colunasCsv
         .map((c) => {
           const v = n[c.key as keyof NotaLinha];
           if (c.key === "data") return dataBR(v);
@@ -614,7 +675,7 @@ function Pagina() {
           <div className="mb-3 flex flex-wrap gap-2">
             <Input
               className="min-w-[240px] flex-1"
-              placeholder="Buscar NF, cliente, CNPJ, CFOP, pedido, representante…"
+              placeholder="Buscar NF, cliente, produto, CNPJ, CFOP, pedido, representante…"
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
               onKeyDown={(e) => (e.key === "Enter" ? aplicarFiltro() : null)}
@@ -712,6 +773,20 @@ function Pagina() {
                 <option key={o}>{o}</option>
               ))}
             </select>
+            <select
+              className={`${SELECT} max-w-[280px]`}
+              value={produto}
+              onChange={(e) => setProduto(e.target.value)}
+            >
+              <option value="">
+                {produtos.isFetching
+                  ? `Carregando produtos…${progressoProd ? ` (${progressoProd})` : ""}`
+                  : "Todos os produtos"}
+              </option>
+              {opcoes.produto.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
             {grupo !== "devolucoes" ? (
               <label className="flex h-9 items-center gap-2 rounded-md border px-3 text-sm">
                 <input
@@ -753,6 +828,7 @@ function Pagina() {
             }}
             onRow={(r) => setAberta(r as unknown as NotaLinha)}
             carregando={q.isLoading}
+            progresso={progresso ? `Lendo ${progresso}` : ""}
             vazio={erro ? "Sem dados." : "Nenhuma nota no período."}
           />
         </Painel>

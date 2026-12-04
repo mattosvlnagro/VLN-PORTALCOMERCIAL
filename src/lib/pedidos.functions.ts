@@ -11,7 +11,6 @@ const cache = new Map<
   string,
   { ate: number; dados: PedidoLinha[]; avisos: string[]; lidoEm: string }
 >();
-const CINCO_MIN = 5 * 60 * 1000;
 
 export const listarPedidosWk = createServerFn({ method: "POST" })
   .inputValidator((input: { inicio: string; fim: string; atualizar?: boolean }) => {
@@ -25,7 +24,7 @@ export const listarPedidosWk = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => {
     const { garanteAcessoWk } = await import("./wk-acesso.server");
-    await garanteAcessoWk("wk_pedidos");
+    await garanteAcessoWk(["wk_pedidos", "wk_relatorios", "wk_ordens", "wk_programacao"]);
     const chave = `${data.inicio}|${data.fim}`;
     const c = cache.get(chave);
     if (c && !data.atualizar && c.ate > Date.now())
@@ -33,7 +32,11 @@ export const listarPedidosWk = createServerFn({ method: "POST" })
     const { buscarPedidos } = await import("./pedidos.server");
     const { pedidos, avisos } = await buscarPedidos(data.inicio, data.fim);
     const lidoEm = new Date().toISOString();
-    cache.set(chave, { ate: Date.now() + CINCO_MIN, dados: pedidos, avisos, lidoEm });
+    const { limitar, ttlServidor } = await import("./cache-ttl");
+    // pedidos mudam de situação depois (faturamento): no máximo 30 min mesmo em mês fechado
+    const ttl = Math.min(ttlServidor(data.fim), 30 * 60 * 1000);
+    cache.set(chave, { ate: Date.now() + ttl, dados: pedidos, avisos, lidoEm });
+    limitar(cache, 40);
     return { pedidos, avisos, lidoEm };
   });
 
@@ -67,7 +70,7 @@ export const notasDoPedidoWk = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => {
     const { garanteAcessoWk } = await import("./wk-acesso.server");
-    await garanteAcessoWk("wk_pedidos");
+    await garanteAcessoWk(["wk_pedidos", "wk_programacao"]);
     const { notasDoPeriodo } = await import("./notas-cache.server");
     const { itensDaNota } = await import("./notas.server");
     const { notas } = await notasDoPeriodo(data.inicio, data.fim);
@@ -103,4 +106,66 @@ export const notasDoPedidoWk = createServerFn({ method: "POST" })
         })),
       });
     return out;
+  });
+
+/** NF do mesmo cliente no período (para achar a nota de uma carga faturada em outro pedido). */
+export interface NotaDoCliente {
+  nf: string;
+  data: string | null;
+  pedidos: string;
+  cnpj: string;
+  municipio: string;
+  uf: string;
+  pesoLiquido: number;
+}
+
+export const notasDoClienteWk = createServerFn({ method: "POST" })
+  .inputValidator(
+    (input: { clienteId?: string; cliente?: string; inicio: string; fim: string }) => {
+      const inicio = String(input?.inicio ?? "");
+      const fim = String(input?.fim ?? "");
+      const clienteId = String(input?.clienteId ?? "").trim();
+      const cliente = String(input?.cliente ?? "").trim();
+      if (!clienteId && !cliente) throw new Error("Informe o cliente.");
+      if (!DATA.test(inicio) || !DATA.test(fim) || inicio > fim)
+        throw new Error("Período inválido.");
+      if ((Date.parse(fim) - Date.parse(inicio)) / 86_400_000 > 31)
+        throw new Error("Consulte um mês por vez.");
+      return { clienteId, cliente, inicio, fim };
+    },
+  )
+  .handler(async ({ data }) => {
+    const { garanteAcessoWk } = await import("./wk-acesso.server");
+    await garanteAcessoWk(["wk_pedidos", "wk_programacao"]);
+    const { notasDoPeriodo } = await import("./notas-cache.server");
+    const { clienteWk } = await import("./produtos-wk");
+    const norm = (s: string) =>
+      s
+        .normalize("NFD")
+        .replace(/[̀-ͯ]/g, "")
+        .toLowerCase()
+        .replace(/[^a-z0-9]/g, "");
+    const codigos = new Set(
+      [data.clienteId, clienteWk(data.clienteId)?.codigo ?? ""].filter(Boolean),
+    );
+    const nome = norm(data.cliente);
+    const { notas } = await notasDoPeriodo(data.inicio, data.fim);
+    return notas
+      .filter(
+        (n) =>
+          n.origem === "nota" &&
+          n.tipo === "Saída" &&
+          !n.cancelada &&
+          n.nf &&
+          (codigos.has(n.clienteCodigo) || (nome && norm(n.cliente) === nome)),
+      )
+      .map((n): NotaDoCliente => ({
+        nf: String(n.nf),
+        data: n.data,
+        pedidos: n.pedidos,
+        cnpj: n.cnpj,
+        municipio: n.municipio,
+        uf: n.uf,
+        pesoLiquido: n.pesoLiquido,
+      }));
   });

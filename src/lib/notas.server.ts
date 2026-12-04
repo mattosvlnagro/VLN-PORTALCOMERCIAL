@@ -8,6 +8,7 @@
  * A API não pagina: buscamos mês a mês e respeitamos o limite de 4 requisições/s (wkGet).
  */
 import { wkGet, wkQuery } from "./wk.server";
+import { limitar, ttlServidor } from "./cache-ttl";
 import {
   clienteWk,
   produtoWk,
@@ -280,7 +281,7 @@ function mapItens(itens: NfApi["itens"]): ItemNota[] {
 
 const cacheItens = new Map<string, { ate: number; v: Map<string, ItemNota[]> }>();
 
-/** Itens das notas de saída de um intervalo curto (os itens deixam a leitura pesada). */
+/** Itens das notas (entradas e saídas) de um intervalo curto (os itens deixam a leitura pesada). */
 export async function itensDoIntervalo(
   inicio: string,
   fim: string,
@@ -292,7 +293,6 @@ export async function itensDoIntervalo(
     `/api/comercial/v1/nota-fiscal${wkQuery({
       DataEmissaoInicial: inicio,
       DataEmissaoFinal: fim,
-      Tipos: "Saida",
       Fields: ["Id", "Itens"],
     })}`,
   );
@@ -301,7 +301,8 @@ export async function itensDoIntervalo(
     const n = camel<NfApi>(x);
     if (n?.id) v.set(n.id, mapItens(n.itens));
   }
-  cacheItens.set(chave, { ate: Date.now() + 10 * 60 * 1000, v });
+  cacheItens.set(chave, { ate: Date.now() + Math.max(10 * 60 * 1000, ttlServidor(fim)), v });
+  limitar(cacheItens, 120);
   return v;
 }
 

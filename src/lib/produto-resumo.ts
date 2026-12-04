@@ -95,12 +95,25 @@ export function categoriaUnidade(unidade: string): "Granel" | "Gordura" | "" {
 }
 
 /** Quantidade em kg (coluna "Kg (VD)"). */
+/** Peso da embalagem escrito na descrição: "CAIXA 24KG" → 24; "BALDE 14,5KG" → 14,5. */
+export function kgDaDescricao(nome: string): number | null {
+  const m = [...nome.toUpperCase().matchAll(/(\d+(?:[.,]\d+)?)\s*KGS?\b/g)].pop();
+  if (!m) return null;
+  const v = Number(m[1]!.replace(",", "."));
+  return v > 0 ? v : null;
+}
+
+/**
+ * Quantidade em kg (coluna "Kg (VD)" do Power BI).
+ * `kgTabela`: peso por unidade salvo no Supabase (produtos_peso), quando houver.
+ */
 export function kgDoItem(
   codigo: string,
   nome: string,
   unidade: string,
   quantidade: number,
   valor: number,
+  kgTabela?: number | null,
 ): number {
   const n = nome.toUpperCase();
   const u = unidade.trim().toUpperCase();
@@ -109,17 +122,13 @@ export function kgDoItem(
     ? 3
     : k != null
       ? k
-      : n.includes("14,5KG")
-        ? 14.5
-        : n.includes("24KG")
-          ? 24
-          : n.includes("20KG")
-            ? 20
-            : u === "TON"
-              ? 1000
-              : u === "KG"
-                ? 1
-                : null;
+      : kgTabela != null && kgTabela > 0
+        ? kgTabela
+        : u === "TON"
+          ? 1000
+          : u === "KG"
+            ? 1
+            : kgDaDescricao(n);
   // quantidade em kg lançada como TON: mais de 100 t numa linha a menos de R$ 500/t
   if (u === "TON" && quantidade > 100 && valor / quantidade < 500) return quantidade;
   return kgUn == null ? 0 : quantidade * kgUn;

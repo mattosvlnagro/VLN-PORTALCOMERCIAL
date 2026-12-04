@@ -13,14 +13,12 @@ import {
 } from "@/integrations/supabase/public-config";
 import type { PageKey } from "./pages";
 
-export async function garanteAcessoWk(pagina?: PageKey): Promise<void> {
+/** `pagina`: uma página ou uma lista (basta ter acesso a uma delas). */
+export async function garanteAcessoWk(pagina?: PageKey | PageKey[]): Promise<void> {
   if (semLoginServidor()) return;
 
-  const url =
-    import.meta.env["VITE_SUPABASE_URL"] || PUBLIC_SUPABASE_URL;
-  const chave =
-    import.meta.env["VITE_SUPABASE_PUBLISHABLE_KEY"] ||
-    PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  const url = import.meta.env["VITE_SUPABASE_URL"] || PUBLIC_SUPABASE_URL;
+  const chave = import.meta.env["VITE_SUPABASE_PUBLISHABLE_KEY"] || PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   const auth = getRequest()?.headers.get("authorization") ?? "";
   const token = auth.startsWith("Bearer ") ? auth.slice(7) : "";
   if (!token || token.split(".").length !== 3) throw new Error("Faça login para continuar.");
@@ -36,6 +34,7 @@ export async function garanteAcessoWk(pagina?: PageKey): Promise<void> {
   const { getPageAccess } = await import("./access.server");
   const a = await getPageAccess(supabase, userId);
   if (a.isAdmin) return;
-  if (pagina && a.pages.includes(pagina)) return;
+  const lista = Array.isArray(pagina) ? pagina : pagina ? [pagina] : [];
+  if (lista.some((p) => a.pages.includes(p))) return;
   throw new Error("Acesso não liberado.");
 }

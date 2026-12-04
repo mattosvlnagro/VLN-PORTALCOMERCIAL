@@ -17,7 +17,7 @@ export const listarNotasWk = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => {
     const { garanteAcessoWk } = await import("./wk-acesso.server");
-    await garanteAcessoWk("wk_notas");
+    await garanteAcessoWk(["wk_notas", "wk_relatorios"]);
     const { notasDoPeriodo } = await import("./notas-cache.server");
     return notasDoPeriodo(data.inicio, data.fim, data.atualizar);
   });
@@ -107,4 +107,44 @@ export const notasDevolvidasWk = createServerFn({ method: "POST" })
       out[numero] = v;
     }
     return out;
+  });
+
+/** Produtos das notas de um intervalo curto (até 8 dias): id da nota → descrições dos produtos. */
+export const produtosDasNotasWk = createServerFn({ method: "POST" })
+  .inputValidator((input: { inicio: string; fim: string }) => {
+    const inicio = String(input?.inicio ?? "");
+    const fim = String(input?.fim ?? "");
+    if (!DATA.test(inicio) || !DATA.test(fim) || inicio > fim) throw new Error("Período inválido.");
+    if ((Date.parse(fim) - Date.parse(inicio)) / 86_400_000 > 8)
+      throw new Error("Intervalo muito longo.");
+    return { inicio, fim };
+  })
+  .handler(async ({ data }) => {
+    const { garanteAcessoWk } = await import("./wk-acesso.server");
+    await garanteAcessoWk("wk_notas");
+    const { itensDoIntervalo } = await import("./notas.server");
+    const itens = await itensDoIntervalo(data.inicio, data.fim);
+    const out: Record<string, string[]> = {};
+    for (const [id, l] of itens) out[id] = [...new Set(l.map((i) => i.produto).filter(Boolean))];
+    return out;
+  });
+
+/** Itens das notas de um intervalo curto (até 8 dias), para os relatórios avançados. */
+export const itensNotasWk = createServerFn({ method: "POST" })
+  .inputValidator((input: { inicio: string; fim: string }) => {
+    const inicio = String(input?.inicio ?? "");
+    const fim = String(input?.fim ?? "");
+    if (!DATA.test(inicio) || !DATA.test(fim) || inicio > fim) throw new Error("Período inválido.");
+    if ((Date.parse(fim) - Date.parse(inicio)) / 86_400_000 > 8)
+      throw new Error("Intervalo muito longo.");
+    return { inicio, fim };
+  })
+  .handler(async ({ data }) => {
+    const { garanteAcessoWk } = await import("./wk-acesso.server");
+    await garanteAcessoWk(["wk_notas", "wk_relatorios"]);
+    const { itensDoIntervalo } = await import("./notas.server");
+    const itens = await itensDoIntervalo(data.inicio, data.fim);
+    return [...itens.entries()].flatMap(([notaId, l]) =>
+      l.map((i, idx) => ({ notaId, item: idx + 1, ...i })),
+    );
   });

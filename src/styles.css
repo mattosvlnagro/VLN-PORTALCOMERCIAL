@@ -146,3 +146,37 @@
     color: var(--color-foreground);
   }
 }
+
+/* ---------- animação de carregamento (leitura do WK) ---------- */
+@keyframes wk-caminhao {
+  0% { transform: translateX(-70px); }
+  100% { transform: translateX(330px); }
+}
+@keyframes wk-balanco {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.2px); }
+}
+@keyframes wk-estrada {
+  to { stroke-dashoffset: -28; }
+}
+@keyframes wk-roda {
+  to { transform: rotate(360deg); }
+}
+@keyframes wk-barra {
+  0% { left: -35%; }
+  100% { left: 100%; }
+}
+@keyframes wk-folha {
+  0%, 100% { transform: rotate(-4deg); }
+  50% { transform: rotate(4deg); }
+}
+.wk-caminhao { animation: wk-caminhao 3.2s linear infinite; }
+.wk-balanco { animation: wk-balanco 0.45s ease-in-out infinite; }
+.wk-estrada { animation: wk-estrada 0.6s linear infinite; }
+.wk-roda { transform-box: fill-box; transform-origin: center; animation: wk-roda 0.6s linear infinite; }
+.wk-folha { transform-box: fill-box; transform-origin: bottom center; animation: wk-folha 2.4s ease-in-out infinite; }
+.wk-barra { animation: wk-barra 1.4s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .wk-caminhao, .wk-balanco, .wk-estrada, .wk-roda, .wk-folha, .wk-barra { animation: none; }
+  .wk-caminhao { transform: translateX(130px); }
+}

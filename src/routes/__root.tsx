@@ -138,9 +138,12 @@ function RootComponent() {
       if (event !== "SIGNED_IN" && event !== "SIGNED_OUT" && event !== "USER_UPDATED") return;
       const novo = session?.user.id ?? null;
       if (event === "SIGNED_IN" && novo === usuarioAtual) return;
+      const trocou = usuarioAtual !== undefined && usuarioAtual !== novo;
       usuarioAtual = novo;
       router.invalidate();
-      if (event === "SIGNED_OUT") queryClient.clear();
+      // saiu ou entrou outra pessoa: apaga os dados do anterior (memória e navegador)
+      if (event === "SIGNED_OUT" || trocou)
+        void import("@/lib/cache-navegador").then((m) => m.trocarUsuarioCache(queryClient, novo));
       else queryClient.invalidateQueries();
     });
     return () => {

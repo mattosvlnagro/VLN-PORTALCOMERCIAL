@@ -1,10 +1,12 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { jaNoCache } from "@/lib/cache-navegador";
 import { useMemo, useRef, useState } from "react";
 import { useEstadoSalvo } from "@/lib/estado-salvo";
 import { PageGuard } from "@/components/page-guard";
 import {
   Abas,
+  Carregando,
   Kpi,
   KpiGrid,
   PageHeader,
@@ -21,6 +23,13 @@ import {
 } from "@/components/painel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { mesesDoPeriodo } from "@/lib/periodo";
 import {
   faturamentoMesWk,
@@ -166,6 +175,68 @@ function calcular(vendas: VendaLinha[], devolucoes: DevolucaoVenda[]): Linha[] {
   });
 }
 
+/** Lê o faturamento do período no WK (partes de 7 dias + meses seguintes para as devoluções). */
+async function lerFaturamento(
+  inicio: string,
+  fim: string,
+  atualizar: boolean,
+  onProgresso: (t: string) => void,
+) {
+  const mesesVenda = mesesDoPeriodo(inicio, fim);
+  const fimDev = fimDevolucoes(fim);
+  const mesesDev =
+    fimDev > fim
+      ? mesesDoPeriodo(iso(new Date(new Date(`${fim}T00:00:00`).getTime() + 86_400_000)), fimDev)
+      : [];
+  // cada mês de venda em partes de até 7 dias (os itens das notas são uma leitura pesada)
+  const partes = (m: [string, string]): [string, string][] => {
+    const out: [string, string][] = [];
+    let d = new Date(`${m[0]}T12:00:00`);
+    while (iso(d) <= m[1]) {
+      const f = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 6, 12);
+      const fim = iso(f) < m[1] ? iso(f) : m[1];
+      out.push([iso(d), fim]);
+      d = new Date(f.getFullYear(), f.getMonth(), f.getDate() + 1, 12);
+    }
+    return out;
+  };
+  const todos = [
+    ...mesesVenda.flatMap((m) =>
+      partes(m).map((parte) => ({ m, venda: true, parte: parte as [string, string] | null })),
+    ),
+    ...mesesDev.map((m) => ({ m, venda: false, parte: null as [string, string] | null })),
+  ];
+  const totalVenda = todos.filter((t) => t.venda).length;
+  const vendas = new Map<string, VendaLinha>();
+  const bonificacoes = new Map<string, VendaLinha>();
+  const devolucoes = new Map<string, DevolucaoVenda>();
+  const avisos = new Set<string>();
+  let lidoEm = "";
+  for (const [i, { m, venda, parte }] of todos.entries()) {
+    onProgresso(
+      venda
+        ? `parte ${i + 1} de ${totalVenda}`
+        : `devoluções ${i + 1 - totalVenda} de ${mesesDev.length}`,
+    );
+    const r = await faturamentoMesWk({
+      data: { inicio: m[0], fim: m[1], atualizar, ...(parte ? { parte } : {}) },
+    });
+    if (venda) for (const x of r.vendas) vendas.set(x.id, x);
+    if (venda) for (const x of r.bonificacoes) bonificacoes.set(x.id, x);
+    for (const d of r.devolucoes) devolucoes.set(d.id, d);
+    r.avisos.forEach((v) => avisos.add(v));
+    if (venda) lidoEm = r.lidoEm;
+  }
+  onProgresso("");
+  return {
+    linhas: calcular([...vendas.values()], [...devolucoes.values()]),
+    bonificacoes: [...bonificacoes.values()],
+    avisos: [...avisos],
+    lidoEm,
+    fimDev,
+  };
+}
+
 /* ------------------------------ página ------------------------------ */
 
 const SELECT =
@@ -178,69 +249,61 @@ function Pagina() {
   const [rascunho, setRascunho] = useState<[string, string]>(periodo);
   const atualizarAgora = useRef(false);
   const [progresso, setProgresso] = useState("");
+  const [gerandoPdf, setGerandoPdf] = useState(false);
+  const [dialogoPdf, setDialogoPdf] = useState(false);
+  const [periodoPdf, setPeriodoPdf] = useState<[string, string]>(periodo);
+  const [progressoPdf, setProgressoPdf] = useState("");
+  const [erroPdf, setErroPdf] = useState("");
+  const queryClient = useQueryClient();
+  async function gerarPdf() {
+    const [a, b] = periodoPdf;
+    setErroPdf("");
+    if (!a || !b || a > b) return setErroPdf("Confira as datas.");
+    if ((Date.parse(b) - Date.parse(a)) / 86_400_000 > 366)
+      return setErroPdf("Escolha um período de até 12 meses.");
+    setGerandoPdf(true);
+    try {
+      // mesmo período da tela: usa os dados já lidos; outro período: lê do WK (fica no cache)
+      const dados =
+        a === periodo[0] && b === periodo[1] && q.data
+          ? q.data
+          : await queryClient.fetchQuery({
+              queryKey: ["faturamento-wk", a, b],
+              queryFn: () => lerFaturamento(a, b, false, setProgressoPdf),
+            });
+      setProgressoPdf("montando o PDF");
+      const { gerarRelatorioPdf } = await import("@/lib/relatorio-pdf");
+      await gerarRelatorioPdf({
+        inicio: a,
+        fim: b,
+        linhas: dados.linhas,
+        bonificacoes: dados.bonificacoes,
+      });
+      setDialogoPdf(false);
+    } catch (e) {
+      setErroPdf(e instanceof Error ? e.message : String(e));
+    } finally {
+      setGerandoPdf(false);
+      setProgressoPdf("");
+    }
+  }
 
   const q = useQuery({
     queryKey: ["faturamento-wk", periodo[0], periodo[1]],
     // um mês por chamada (limite de tempo do servidor); os meses seguintes só trazem devoluções
-    queryFn: async () => {
-      const mesesVenda = mesesDoPeriodo(periodo[0], periodo[1]);
-      const fimDev = fimDevolucoes(periodo[1]);
-      const mesesDev =
-        fimDev > periodo[1]
-          ? mesesDoPeriodo(
-              iso(new Date(new Date(`${periodo[1]}T00:00:00`).getTime() + 86_400_000)),
-              fimDev,
-            )
-          : [];
-      // cada mês de venda em partes de até 7 dias (os itens das notas são uma leitura pesada)
-      const partes = (m: [string, string]): [string, string][] => {
-        const out: [string, string][] = [];
-        let d = new Date(`${m[0]}T12:00:00`);
-        while (iso(d) <= m[1]) {
-          const f = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 6, 12);
-          const fim = iso(f) < m[1] ? iso(f) : m[1];
-          out.push([iso(d), fim]);
-          d = new Date(f.getFullYear(), f.getMonth(), f.getDate() + 1, 12);
-        }
-        return out;
-      };
-      const todos = [
-        ...mesesVenda.flatMap((m) =>
-          partes(m).map((parte) => ({ m, venda: true, parte: parte as [string, string] | null })),
-        ),
-        ...mesesDev.map((m) => ({ m, venda: false, parte: null as [string, string] | null })),
-      ];
-      const totalVenda = todos.filter((t) => t.venda).length;
-      const vendas = new Map<string, VendaLinha>();
-      const devolucoes = new Map<string, DevolucaoVenda>();
-      const avisos = new Set<string>();
+    queryFn: async ({ queryKey }) => {
       const atualizar = atualizarAgora.current;
       atualizarAgora.current = false;
-      let lidoEm = "";
-      for (const [i, { m, venda, parte }] of todos.entries()) {
-        setProgresso(
-          venda
-            ? `parte ${i + 1} de ${totalVenda}`
-            : `devoluções ${i + 1 - totalVenda} de ${mesesDev.length}`,
-        );
-        const r = await faturamentoMesWk({
-          data: { inicio: m[0], fim: m[1], atualizar, ...(parte ? { parte } : {}) },
-        });
-        if (venda) for (const x of r.vendas) vendas.set(x.id, x);
-        for (const d of r.devolucoes) devolucoes.set(d.id, d);
-        r.avisos.forEach((v) => avisos.add(v));
-        if (venda) lidoEm = r.lidoEm;
-      }
-      setProgresso("");
-      return {
-        linhas: calcular([...vendas.values()], [...devolucoes.values()]),
-        avisos: [...avisos],
-        lidoEm,
-        fimDev,
-      };
+      // F5: usa a cópia guardada no navegador se ainda estiver válida
+      const ja = await jaNoCache<Awaited<ReturnType<typeof lerFaturamento>>>(
+        queryClient,
+        queryKey,
+        atualizar,
+      );
+      if (ja) return ja;
+      return lerFaturamento(periodo[0], periodo[1], atualizar, setProgresso);
     },
     retry: false,
-    staleTime: 30 * 60 * 1000,
   });
 
   // filtros (rascunho → aplicar)
@@ -505,6 +568,16 @@ function Pagina() {
               <Button variant="outline" onClick={exportarCsv} disabled={!ordenadas.length}>
                 Exportar CSV
               </Button>
+              <Button
+                onClick={() => {
+                  setPeriodoPdf(periodo);
+                  setErroPdf("");
+                  setDialogoPdf(true);
+                }}
+                title="Resumo do período: cargas, dias, produtos, clientes, bonificações e devoluções"
+              >
+                Relatório PDF
+              </Button>
             </div>
           }
         />
@@ -723,6 +796,7 @@ function Pagina() {
             }}
             onRow={(r) => setAberta(r as unknown as Linha)}
             carregando={carregando}
+            progresso={progresso ? `Lendo ${progresso}` : ""}
             vazio={erro ? "Sem dados." : "Nenhuma venda no período."}
           />
           {ordenadas.length ? (
@@ -753,6 +827,72 @@ function Pagina() {
             </div>
           ) : null}
         </Painel>
+
+        <Dialog open={dialogoPdf} onOpenChange={(v) => (!gerandoPdf ? setDialogoPdf(v) : null)}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Relatório PDF</DialogTitle>
+              <DialogDescription>
+                Escolha o período (data de emissão das notas de venda).
+              </DialogDescription>
+            </DialogHeader>
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="text-xs text-muted-foreground">
+                Data inicial
+                <Input
+                  type="date"
+                  className="mt-1 w-40"
+                  value={periodoPdf[0]}
+                  disabled={gerandoPdf}
+                  onChange={(e) => setPeriodoPdf([e.target.value, periodoPdf[1]])}
+                />
+              </label>
+              <label className="text-xs text-muted-foreground">
+                Data final
+                <Input
+                  type="date"
+                  className="mt-1 w-40"
+                  value={periodoPdf[1]}
+                  disabled={gerandoPdf}
+                  onChange={(e) => setPeriodoPdf([periodoPdf[0], e.target.value])}
+                />
+              </label>
+            </div>
+            <div className="flex flex-wrap gap-1">
+              {ATALHOS.map((x) => (
+                <Button
+                  key={x.label}
+                  size="sm"
+                  variant="ghost"
+                  disabled={gerandoPdf}
+                  onClick={() => setPeriodoPdf(x.periodo())}
+                >
+                  {x.label}
+                </Button>
+              ))}
+            </div>
+            {erroPdf ? <p className="text-sm text-[#B3261E]">{erroPdf}</p> : null}
+            {gerandoPdf ? (
+              <Carregando
+                compacto
+                mensagem={
+                  progressoPdf === "montando o PDF" ? "Montando o PDF…" : "Lendo os dados do WK…"
+                }
+                {...(progressoPdf && progressoPdf !== "montando o PDF"
+                  ? { detalhe: progressoPdf }
+                  : {})}
+              />
+            ) : null}
+            <div className="flex items-center justify-end gap-2">
+              <Button variant="ghost" disabled={gerandoPdf} onClick={() => setDialogoPdf(false)}>
+                Cancelar
+              </Button>
+              <Button onClick={() => void gerarPdf()} disabled={gerandoPdf}>
+                {gerandoPdf ? "Gerando…" : "Gerar PDF"}
+              </Button>
+            </div>
+          </DialogContent>
+        </Dialog>
 
         <DetalheWk
           tipo="nota"

@@ -187,8 +187,83 @@ export function Vazio({ children }: { children: ReactNode }) {
   );
 }
 
-export function Carregando() {
-  return <p className="py-10 text-center text-sm text-muted-foreground">Carregando…</p>;
+/** Animação de carregamento: caminhão-tanque rodando pela estrada entre palmeiras. */
+export function Carregando({
+  mensagem = "Lendo os dados do WK…",
+  detalhe,
+  compacto,
+}: {
+  mensagem?: string;
+  detalhe?: string;
+  compacto?: boolean;
+}) {
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      className={"flex flex-col items-center " + (compacto ? "py-2" : "py-10")}
+    >
+      <svg
+        viewBox="0 0 300 74"
+        className={compacto ? "h-12 w-full max-w-[260px]" : "h-20 w-full max-w-[340px]"}
+        aria-hidden="true"
+      >
+        {/* palmeiras ao fundo */}
+        {[30, 150, 262].map((x, i) => (
+          <g key={x} opacity={0.35 + i * 0.1}>
+            <rect x={x - 1.5} y={26} width={3} height={32} rx={1.5} fill="#8A6A3B" />
+            <g className="wk-folha" style={{ animationDelay: `${i * 0.5}s` }}>
+              {[-62, -28, 0, 28, 62].map((a) => (
+                <ellipse
+                  key={a}
+                  cx={x}
+                  cy={18}
+                  rx={3.2}
+                  ry={11}
+                  fill="#2E8B4A"
+                  transform={`rotate(${a} ${x} 27)`}
+                />
+              ))}
+            </g>
+          </g>
+        ))}
+        {/* estrada */}
+        <line x1={0} y1={64} x2={300} y2={64} stroke="#C9D3CC" strokeWidth={3} />
+        <line
+          className="wk-estrada"
+          x1={0}
+          y1={70}
+          x2={300}
+          y2={70}
+          stroke="#C9D3CC"
+          strokeWidth={2}
+          strokeDasharray="14 14"
+        />
+        {/* caminhão-tanque */}
+        <g className="wk-caminhao">
+          <g className="wk-balanco">
+            <rect x={0} y={36} width={46} height={18} rx={8} fill="#E8A33D" />
+            <rect x={4} y={41} width={38} height={3} rx={1.5} fill="#F5C77A" />
+            <rect x={47} y={50} width={4} height={4} fill="#5B6B60" />
+            <path d="M51 40 h10 l8 8 v8 h-18 z" fill="#1F6B35" />
+            <path d="M55 42 h5 l5 5 h-10 z" fill="#CFE8D6" />
+            <rect x={-2} y={53} width={72} height={3} rx={1.5} fill="#33433A" />
+          </g>
+          {[10, 24, 60].map((cx) => (
+            <g key={cx} className="wk-roda">
+              <circle cx={cx} cy={59} r={5} fill="#2A2F2C" />
+              <rect x={cx - 0.8} y={55} width={1.6} height={8} fill="#9AA39D" />
+            </g>
+          ))}
+        </g>
+      </svg>
+      <div className="relative mt-2 h-1 w-48 overflow-hidden rounded-full bg-secondary">
+        <div className="wk-barra absolute top-0 h-full w-1/3 rounded-full bg-[#1F6B35]" />
+      </div>
+      <p className="mt-2 text-sm font-medium text-foreground">{mensagem}</p>
+      {detalhe ? <p className="text-xs text-muted-foreground">{detalhe}</p> : null}
+    </div>
+  );
 }
 
 /* --------------------------------- filtros --------------------------------- */
@@ -214,10 +289,7 @@ export interface FiltroDef {
  * Barra de filtros: Ano (padrão = ano mais recente com venda), De/Até e
  * listas pesquisáveis. Devolve os filtros já aplicados (de/até resolvidos).
  */
-export function useFiltrosPainel(
-  defs: FiltroDef[],
-  opts?: { semAno?: boolean; opcoes?: Opcoes },
-) {
+export function useFiltrosPainel(defs: FiltroDef[], opts?: { semAno?: boolean; opcoes?: Opcoes }) {
   const opcoes = opts?.opcoes;
   const anoAtual = new Date().getFullYear();
   const anos = (opcoes?.["anos"] ?? [anoAtual, anoAtual - 1, anoAtual - 2]).map(String);
@@ -248,7 +320,7 @@ export function useFiltrosPainel(
       else d.push({ key: f.key, label: f.label, type: f.tipo === "data" ? "date" : "text" });
     }
     return d;
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [defs, opcoes, anos.join(","), opts?.semAno]);
 
   const filtros: Filtros = useMemo(() => {
@@ -532,6 +604,7 @@ export function TabelaPaginada({
   onSort,
   onRow,
   carregando,
+  progresso,
   vazio = "Nenhum registro.",
 }: {
   colunas: Coluna[];
@@ -545,9 +618,11 @@ export function TabelaPaginada({
   onSort?: (k: string) => void;
   onRow?: (r: Linha) => void;
   carregando?: boolean;
+  /** texto do andamento da leitura (ex.: "mês 1 de 3") */
+  progresso?: string;
   vazio?: string;
 }) {
-  if (carregando) return <Carregando />;
+  if (carregando) return <Carregando {...(progresso ? { detalhe: progresso } : {})} />;
   if (!rows.length) return <Vazio>{vazio}</Vazio>;
   return (
     <div className="space-y-2">
