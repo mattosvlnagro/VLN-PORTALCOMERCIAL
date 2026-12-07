@@ -182,6 +182,9 @@ function Pagina() {
   const [municipio, setMunicipio] = useState("");
   const [representante, setRepresentante] = useState("");
   const [cliente, setCliente] = useState("");
+  // período da data de entrega (filtra os pedidos já lidos pela emissão)
+  const [entregaDe, setEntregaDe] = useState("");
+  const [entregaAte, setEntregaAte] = useState("");
   const [aberto, setAberto] = useState<PedidoLinha | null>(null);
 
   const lidos = useMemo(() => q.data?.pedidos ?? [], [q.data]);
@@ -264,6 +267,19 @@ function Pagina() {
     };
   }, [todos, uf]);
 
+  // data de entrega do pedido; sem ela, vale a de algum item dentro do período
+  const naEntrega = useCallback(
+    (p: PedidoLinha) => {
+      if (!entregaDe && !entregaAte) return true;
+      const dentro = (d: string | null | undefined) => {
+        const x = (d ?? "").slice(0, 10);
+        return Boolean(x) && (!entregaDe || x >= entregaDe) && (!entregaAte || x <= entregaAte);
+      };
+      return p.entrega ? dentro(p.entrega) : p.itens.some((i) => dentro(i.entrega));
+    },
+    [entregaDe, entregaAte],
+  );
+
   const filtrados = useMemo(() => {
     const b = busca.trim().toLowerCase();
     return todos.filter(
@@ -278,6 +294,7 @@ function Pagina() {
         (!municipio || p.municipio === municipio) &&
         (!representante || p.representante.split(", ").includes(representante)) &&
         (!cliente || p.cliente === cliente) &&
+        naEntrega(p) &&
         (!b ||
           [
             p.numero,
@@ -295,7 +312,7 @@ function Pagina() {
             .toLowerCase()
             .includes(b)),
     );
-  }, [todos, aba, situacao, busca, uf, municipio, representante, cliente, remessas]);
+  }, [todos, aba, situacao, busca, uf, municipio, representante, cliente, remessas, naEntrega]);
 
   // mapa: saldo a entregar de todas as linhas, respeitando UF, município, representante, cliente e busca
   const paraMapa = useMemo(() => {
@@ -309,6 +326,7 @@ function Pagina() {
           (!municipio || p.municipio === municipio) &&
           (!representante || p.representante.split(", ").includes(representante)) &&
           (!cliente || p.cliente === cliente) &&
+          naEntrega(p) &&
           (!b ||
             [
               p.numero,
@@ -338,7 +356,7 @@ function Pagina() {
           remessaDe: p.cliente,
         };
       });
-  }, [lidos, busca, uf, municipio, representante, cliente, remessas]);
+  }, [lidos, busca, uf, municipio, representante, cliente, remessas, naEntrega]);
   const [verMapa, setVerMapa] = useState(false);
   const fecharMapa = useCallback(() => setVerMapa(false), []);
 
@@ -888,7 +906,41 @@ function Pagina() {
                 <option key={o}>{o}</option>
               ))}
             </select>
-            {uf || municipio || representante || cliente || situacao || busca ? (
+            <label
+              className="flex items-center gap-1 text-xs text-muted-foreground"
+              title="Data de entrega do pedido (dentro do período de emissão buscado acima)"
+            >
+              Entrega de
+              <Input
+                type="date"
+                className="h-9 w-36"
+                value={entregaDe}
+                max={entregaAte || undefined}
+                onChange={(e) => {
+                  setEntregaDe(e.target.value);
+                  setPage(0);
+                }}
+              />
+              até
+              <Input
+                type="date"
+                className="h-9 w-36"
+                value={entregaAte}
+                min={entregaDe || undefined}
+                onChange={(e) => {
+                  setEntregaAte(e.target.value);
+                  setPage(0);
+                }}
+              />
+            </label>
+            {uf ||
+            municipio ||
+            representante ||
+            cliente ||
+            situacao ||
+            busca ||
+            entregaDe ||
+            entregaAte ? (
               <Button
                 variant="ghost"
                 onClick={() => {
@@ -898,6 +950,8 @@ function Pagina() {
                   setCliente("");
                   setSituacao("");
                   setBusca("");
+                  setEntregaDe("");
+                  setEntregaAte("");
                   setPage(0);
                 }}
               >
