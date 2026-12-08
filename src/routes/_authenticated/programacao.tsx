@@ -9,8 +9,11 @@ import {
   Clock,
   Copy,
   Download,
+  FileText,
   MapPin,
+  Pause,
   Phone,
+  Play,
   Plus,
   RotateCcw,
   Search,
@@ -29,7 +32,6 @@ import {
 } from "@/components/ui/dialog";
 import {
   alterarSituacao,
-  confirmarTransportadora,
   eventosCarga,
   excluirCarga,
   listarProgramacao,
@@ -44,6 +46,7 @@ import { listarRemessas, type Remessa } from "@/lib/remessa.functions";
 import { listarPedidosWk, notasDoClienteWk, notasDoPedidoWk } from "@/lib/pedidos.functions";
 import type { PedidoLinha } from "@/lib/pedidos.server";
 import { mesesDoPeriodo } from "@/lib/periodo";
+import { gerarProgramacaoPdf } from "@/lib/programacao-pdf";
 import { grupoVenda, kgDoItem, resumido } from "@/lib/produto-resumo";
 import transportadorasWk from "@/lib/transportadoras-wk.json";
 import produtosWk from "@/lib/produtos-wk.json";
@@ -146,6 +149,12 @@ const SIT: Record<
     cls: "border-[#C9D8F0] bg-[#E8F0FB] text-[#1F4E8C]",
     tom: "neutro",
   },
+  suspenso: {
+    label: "Suspenso",
+    icone: <Pause className="h-3.5 w-3.5" />,
+    cls: "border-[#D9CCEB] bg-[#F1EBF8] text-[#5B3A8C]",
+    tom: "neutro",
+  },
   cancelado: {
     label: "Cancelado",
     icone: <X className="h-3.5 w-3.5" />,
@@ -154,7 +163,10 @@ const SIT: Record<
   },
 };
 
-const pendente = (c: Carga) => !["carregado", "cancelado"].includes(c.situacao);
+/** ainda vai carregar (suspensa pelo cliente não conta: não fica atrasada nem "a carregar") */
+const pendente = (c: Carga) => !["carregado", "cancelado", "suspenso"].includes(c.situacao);
+/** pode ser reprogramada / suspensa */
+const emAberto = (c: Carga) => !["carregado", "cancelado"].includes(c.situacao);
 const chamarEm = (c: Carga) => somaDias(c.dataCarregamento, -1);
 /** Gordura: caixas/baldes; o resto é granel. */
 const categoriaDoProduto = (resumo: string, unidade: string): CategoriaCarga =>
@@ -179,7 +191,7 @@ function Chip({ sit }: { sit: Situacao }) {
 
 /* ------------------------------ página ------------------------------ */
 
-type Aba = "todas" | "pendentes" | "carregadas" | "problemas" | "canceladas";
+type Aba = "todas" | "pendentes" | "carregadas" | "problemas" | "suspensas" | "canceladas";
 
 function Pagina() {
   const { access } = useAccess();
@@ -259,7 +271,9 @@ function Pagina() {
             ? c.situacao === "nao_carregado" ||
               c.situacao === "reprogramado" ||
               (pendente(c) && c.dataCarregamento < hoje)
-            : c.situacao === "cancelado";
+            : a === "suspensas"
+              ? c.situacao === "suspenso"
+              : c.situacao === "cancelado";
   const visiveis = filtradas.filter((c) => porAba(aba, c));
   const contar = (a: Aba) => filtradas.filter((c) => porAba(a, c)).length;
 
@@ -290,17 +304,6 @@ function Pagina() {
     }
   }
 
-  async function confirmar(ids: string[], confirmada: boolean) {
-    setErroAcao("");
-    try {
-      await confirmarTransportadora({ data: { ids, confirmada } });
-      setSel(new Set());
-      await Promise.all([q.refetch(), q7.refetch()]);
-    } catch (e) {
-      setErroAcao(e instanceof Error ? e.message : String(e));
-    }
-  }
-
   function exportarCsv() {
     const cab = [
       "Data",
@@ -318,7 +321,6 @@ function Pagina() {
       "NF",
       "Comentário",
       "Transportadora",
-      "Transportadora confirmada",
       "Programado em",
       "Carregado em",
       "Reprogramada de",
@@ -344,7 +346,6 @@ function Pagina() {
         c.nf,
         c.comentario,
         c.transportadora,
-        c.transportadoraConfirmada ? "Sim" : "Não",
         dataHora(c.criadoEm),
         c.carregadoEm ? dataBR(diaDe(c.carregadoEm)) : "",
         c.reprogramadaDe ? dataBR(c.reprogramadaDe) : "",
@@ -362,12 +363,43 @@ function Pagina() {
     URL.revokeObjectURL(a.href);
   }
 
+  const [gerandoPdf, setGerandoPdf] = useState(false);
+  async function exportarPdf() {
+    setGerandoPdf(true);
+    setErroAcao("");
+    try {
+      const filtros = [
+        fProduto ? `produto ${fProduto}` : "",
+        fTransp ? `transportadora ${fTransp}` : "",
+        busca.trim() ? `busca "${busca.trim()}"` : "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      await gerarProgramacaoPdf({
+        mes,
+        nomeMes: nomeMes(mes),
+        categoria: cat,
+        cargas: filtradas,
+        remessas,
+        filtros,
+      });
+    } catch (e) {
+      setErroAcao(e instanceof Error ? e.message : String(e));
+    } finally {
+      setGerandoPdf(false);
+    }
+  }
+
   const idsSel = [...sel];
   const todasSel = visiveis.length > 0 && visiveis.every((c) => sel.has(c.id));
   const listaDias = fDia ? dias.filter(([d]) => d === fDia) : dias;
   const ativas = filtradas.filter((c) => c.situacao !== "cancelado");
   const nCarregadas = ativas.filter((c) => c.situacao === "carregado").length;
   const nAtrasadas = ativas.filter((c) => pendente(c) && c.dataCarregamento < hoje).length;
+  const nSuspensas = ativas.filter((c) => c.situacao === "suspenso").length;
+  const selSuspensas = idsSel.filter(
+    (id) => todas.find((c) => c.id === id)?.situacao === "suspenso",
+  ).length;
 
   return (
     <PageGuard page="wk_programacao">
@@ -382,6 +414,9 @@ function Pagina() {
               {ativas.length} cargas · {t2(somaT(ativas))} · {nCarregadas} carregadas
               {nAtrasadas ? (
                 <span className="font-semibold text-[#B3261E]"> · {nAtrasadas} atrasada(s)</span>
+              ) : null}
+              {nSuspensas ? (
+                <span className="font-semibold text-[#5B3A8C]"> · {nSuspensas} suspensa(s)</span>
               ) : null}
             </p>
           </div>
@@ -408,6 +443,16 @@ function Pagina() {
                 </button>
               ))}
             </div>
+            <Button
+              variant="outline"
+              size="sm"
+              title="PDF gerencial do mês (só o que está programado no mês)"
+              onClick={exportarPdf}
+              disabled={gerandoPdf || !filtradas.some((c) => c.situacao !== "cancelado")}
+            >
+              <FileText className="mr-1 h-4 w-4" />
+              {gerandoPdf ? "Gerando…" : "PDF do mês"}
+            </Button>
             <Button
               variant="ghost"
               size="icon"
@@ -538,6 +583,7 @@ function Pagina() {
               ["pendentes", "A carregar"],
               ["carregadas", "Carregadas"],
               ["problemas", "Atrasos e reprogramações"],
+              ["suspensas", "Suspensas"],
               ["canceladas", "Canceladas"],
             ] as [Aba, string][]
           ).map(([k, l]) => (
@@ -694,21 +740,7 @@ function Pagina() {
                             </td>
                             <td className="whitespace-nowrap px-3 py-2.5">
                               {c.transportadora ? (
-                                <span
-                                  className="inline-flex items-center gap-1.5"
-                                  title={
-                                    c.transportadoraConfirmada
-                                      ? "Transportadora confirmada"
-                                      : "Transportadora a confirmar"
-                                  }
-                                >
-                                  {c.transportadora}
-                                  {c.transportadoraConfirmada ? (
-                                    <Check className="h-3.5 w-3.5 text-[#1F6B35]" />
-                                  ) : (
-                                    <Clock className="h-3.5 w-3.5 text-[#C77C0E]" />
-                                  )}
-                                </span>
+                                <span>{c.transportadora}</span>
                               ) : (
                                 <span className="text-xs text-[#B3261E]">a definir</span>
                               )}
@@ -729,6 +761,8 @@ function Pagina() {
                                 <div className="text-[11px] font-semibold text-[#B3261E]">
                                   atrasada
                                 </div>
+                              ) : c.situacao === "suspenso" ? (
+                                <div className="text-[11px] text-[#5B3A8C]">cliente suspendeu</div>
                               ) : c.reprogramadaDe && pendente(c) ? (
                                 <div className="text-[11px] text-muted-foreground">
                                   era {dataBR(c.reprogramadaDe).slice(0, 5)}
@@ -784,9 +818,25 @@ function Pagina() {
             <Button size="sm" variant="ghost" onClick={() => setReprogramar(idsSel)}>
               Reprogramar
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => confirmar(idsSel, true)}>
-              Confirmar transportadora
+            <Button
+              size="sm"
+              variant="ghost"
+              className="text-[#5B3A8C]"
+              title="Cliente suspendeu o recebimento (não conta como atrasada)"
+              onClick={() => mudar(idsSel, "suspenso")}
+            >
+              <Pause className="mr-1 h-4 w-4" /> Suspender
             </Button>
+            {selSuspensas ? (
+              <Button
+                size="sm"
+                variant="ghost"
+                title="Volta a ficar programada"
+                onClick={() => mudar(idsSel, "programado")}
+              >
+                <Play className="mr-1 h-4 w-4" /> Retomar
+              </Button>
+            ) : null}
             <Button
               size="sm"
               variant="ghost"
@@ -822,6 +872,10 @@ function Pagina() {
               void q.refetch();
               void q7.refetch();
             }}
+            onReprogramar={(id) => {
+              setEditando(null);
+              setReprogramar([id]);
+            }}
           />
         ) : null}
 
@@ -844,7 +898,6 @@ function cargaParaForm(c: Carga): Partial<CargaForm> {
   return {
     id: c.id,
     categoria: c.categoria,
-    transportadoraConfirmada: c.transportadoraConfirmada,
     dataCarregamento: c.dataCarregamento,
     produto: c.produto,
     produtoCodigo: c.produtoCodigo,
@@ -890,7 +943,6 @@ function ProximosDias({
         const l = cargas.filter((c) => c.dataCarregamento === d && pendente(c));
         const t = l.reduce((s, c) => s + c.toneladas, 0);
         const chamar = l.filter((c) => chamarEm(c) <= hoje && c.situacao !== "patio").length;
-        const semConf = l.filter((c) => !c.transportadoraConfirmada).length;
         const porTransp = [...groupBy(l, (c) => c.transportadora || "a definir")]
           .map(([k, v]) => `${k}: ${v.length}`)
           .join("\n");
@@ -928,7 +980,6 @@ function ProximosDias({
             <div className="text-[11px] text-muted-foreground">
               {l.length ? `${Math.round(t)} t` : "—"}
               {chamar ? <span className="ml-1 font-semibold text-[#C77C0E]">· chamar</span> : null}
-              {semConf ? <span className="ml-1">· {semConf} a confirmar</span> : null}
             </div>
           </button>
         );
@@ -944,6 +995,7 @@ function Situ({ sit }: { sit: Situacao }) {
     carregado: "bg-[#2E8B4A]",
     nao_carregado: "bg-[#D2453A]",
     reprogramado: "bg-[#3C73C4]",
+    suspenso: "bg-[#8B6BC2]",
     cancelado: "bg-[#C4C4C4]",
   };
   return (
@@ -980,7 +1032,10 @@ function Reprogramar({
       <DialogContent className="max-w-md">
         <DialogHeader>
           <DialogTitle>Reprogramar {ids?.length ?? 0} carga(s)</DialogTitle>
-          <DialogDescription>A data anterior fica registrada no histórico.</DialogDescription>
+          <DialogDescription>
+            Use quando a carga realmente mudou de dia (fica como reprogramada e a data anterior vai
+            para o histórico). Para só corrigir uma data digitada errada, edite a carga.
+          </DialogDescription>
         </DialogHeader>
         <div className="space-y-3">
           <label className="block text-xs">
@@ -1097,6 +1152,7 @@ function EditarCarga({
   onFechar,
   onSalvo,
   onDuplicar,
+  onReprogramar,
 }: {
   inicial: Partial<CargaForm>;
   carga?: Carga | undefined;
@@ -1104,8 +1160,13 @@ function EditarCarga({
   onFechar: () => void;
   onSalvo: () => void;
   onDuplicar: (f: Partial<CargaForm>) => void;
+  onReprogramar: (id: string) => void;
 }) {
   const [f, setF] = useState<Partial<CargaForm>>(inicial);
+  /** datas a mais na nova programação (mesmo cliente e produto) */
+  const [extras, setExtras] = useState<
+    { data: string; toneladas: number | null; quantidade: number | null }[]
+  >([]);
   const [buscarPedido, setBuscarPedido] = useState(false);
   const [busca, setBusca] = useState("");
   const [erro, setErro] = useState("");
@@ -1262,11 +1323,23 @@ function EditarCarga({
     setSalvando(true);
     try {
       const t = TRANSPORTADORAS.find((x) => x.nome === (f.transportadora ?? "").trim());
+      const datas =
+        novo && extras.length
+          ? [
+              {
+                data: f.dataCarregamento ?? "",
+                toneladas: Number(f.toneladas) || 0,
+                quantidade: f.quantidade ?? null,
+              },
+              ...extras.filter((x) => x.data),
+            ]
+          : undefined;
       await salvarCarga({
         data: {
           ...(f as CargaForm),
           transportadoraId: t?.id ?? f.transportadoraId ?? "",
           toneladas: Number(f.toneladas) || 0,
+          ...(datas ? { datas } : {}),
         },
       });
       onSalvo();
@@ -1490,14 +1563,6 @@ function EditarCarga({
                   <option key={t.id} value={t.nome} />
                 ))}
               </datalist>
-              <label className="mt-1 flex items-center gap-1.5 text-[11px] font-semibold">
-                <input
-                  type="checkbox"
-                  checked={Boolean(f.transportadoraConfirmada)}
-                  onChange={(e) => set("transportadoraConfirmada", e.target.checked)}
-                />
-                Transportadora confirmada
-              </label>
             </Campo>
             <Campo label="Valor do frete (R$)">
               <Input
@@ -1597,7 +1662,7 @@ function EditarCarga({
               </span>
             </Campo>
             {novo ? (
-              <Campo label="Quantas cargas iguais?">
+              <Campo label={extras.length ? "Veículos por data" : "Quantas cargas iguais?"}>
                 <Input
                   type="number"
                   min={1}
@@ -1614,6 +1679,21 @@ function EditarCarga({
               />
             </Campo>
           </div>
+
+          {novo ? (
+            <VariasDatas
+              principal={{
+                data: f.dataCarregamento ?? "",
+                toneladas: f.toneladas ?? null,
+                quantidade: f.quantidade ?? null,
+              }}
+              gordura={(f.categoria ?? "Granel") === "Gordura"}
+              unidade={f.unidade ?? ""}
+              repetir={Math.max(1, Number(f.repetir) || 1)}
+              extras={extras}
+              onExtras={setExtras}
+            />
+          ) : null}
         </fieldset>
 
         {erro ? <div className="text-sm text-[#B3261E]">{erro}</div> : null}
@@ -1625,6 +1705,50 @@ function EditarCarga({
                 <Button variant="outline" onClick={() => onDuplicar({ ...f })}>
                   <Copy className="mr-1 h-4 w-4" /> Duplicar
                 </Button>
+                {carga && emAberto(carga) ? (
+                  <Button
+                    variant="outline"
+                    title="A carga mudou de dia: fica como reprogramada e a data anterior vai para o histórico"
+                    onClick={() => onReprogramar(carga.id)}
+                  >
+                    <RotateCcw className="mr-1 h-4 w-4" /> Reprogramar
+                  </Button>
+                ) : null}
+                {carga && emAberto(carga) ? (
+                  <Button
+                    variant="outline"
+                    className={carga.situacao === "suspenso" ? "" : "text-[#5B3A8C]"}
+                    title={
+                      carga.situacao === "suspenso"
+                        ? "Volta a ficar programada"
+                        : "Cliente suspendeu o recebimento (não conta como atrasada)"
+                    }
+                    onClick={async () => {
+                      setErro("");
+                      try {
+                        await alterarSituacao({
+                          data: {
+                            ids: [carga.id],
+                            situacao: carga.situacao === "suspenso" ? "programado" : "suspenso",
+                          },
+                        });
+                        onSalvo();
+                      } catch (e) {
+                        setErro(e instanceof Error ? e.message : String(e));
+                      }
+                    }}
+                  >
+                    {carga.situacao === "suspenso" ? (
+                      <>
+                        <Play className="mr-1 h-4 w-4" /> Retomar
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="mr-1 h-4 w-4" /> Suspender
+                      </>
+                    )}
+                  </Button>
+                ) : null}
                 {confirmaExcluir ? (
                   <Button
                     variant="destructive"
@@ -1691,5 +1815,133 @@ function EditarCarga({
         ) : null}
       </DialogContent>
     </Dialog>
+  );
+}
+
+/* ------------------------------ várias datas ------------------------------ */
+
+/** Nova programação: mesma carga (cliente, produto, pedido) em várias datas de uma vez.
+ *  A transportadora pode ser informada depois, carga por carga. */
+function VariasDatas({
+  principal,
+  gordura,
+  unidade,
+  repetir,
+  extras,
+  onExtras,
+}: {
+  principal: { data: string; toneladas: number | null; quantidade: number | null };
+  gordura: boolean;
+  unidade: string;
+  repetir: number;
+  extras: { data: string; toneladas: number | null; quantidade: number | null }[];
+  onExtras: (l: { data: string; toneladas: number | null; quantidade: number | null }[]) => void;
+}) {
+  const ultima = extras.length ? extras[extras.length - 1]!.data : principal.data;
+  const proxima = (d: string, pularDomingo = true) => {
+    let n = somaDias(d || HOJE(), 1);
+    if (pularDomingo && new Date(`${n}T12:00:00`).getDay() === 0) n = somaDias(n, 1);
+    return n;
+  };
+  const adicionar = (qtd = 1) => {
+    const novas = [...extras];
+    let d = ultima;
+    for (let i = 0; i < qtd; i++) {
+      d = proxima(d);
+      novas.push({ data: d, toneladas: principal.toneladas, quantidade: principal.quantidade });
+    }
+    onExtras(novas);
+  };
+  const altera = (i: number, k: "data" | "toneladas" | "quantidade", v: string) =>
+    onExtras(
+      extras.map((x, j) =>
+        j !== i ? x : { ...x, [k]: k === "data" ? v : v === "" ? null : Number(v) },
+      ),
+    );
+  const nDatas = 1 + extras.filter((x) => x.data).length;
+  const tTotal =
+    ((principal.toneladas ?? 0) + extras.reduce((s, x) => s + (x.toneladas ?? 0), 0)) * repetir;
+  return (
+    <div className="rounded-xl border bg-[#F7FAF6] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="text-sm">
+          <b>Programar várias datas</b>
+          <span className="ml-1 text-xs text-muted-foreground">
+            mesmo cliente e produto; a transportadora você informa depois, carga por carga
+          </span>
+        </div>
+        <div className="flex gap-1">
+          <Button type="button" size="sm" variant="outline" onClick={() => adicionar(1)}>
+            <Plus className="mr-1 h-4 w-4" /> Data
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="ghost"
+            title="Acrescenta os próximos 5 dias (pula domingo)"
+            onClick={() => adicionar(5)}
+          >
+            +5 dias
+          </Button>
+        </div>
+      </div>
+      {extras.length ? (
+        <div className="mt-2 space-y-1.5">
+          <div className="flex items-center gap-2 text-xs text-muted-foreground">
+            <span className="w-36">
+              {dataBR(principal.data)} {diaSemana(principal.data)}
+            </span>
+            <span>
+              {n2(principal.toneladas ?? 0)} t
+              {gordura && principal.quantidade ? ` · ${n2(principal.quantidade)} ${unidade}` : ""}
+            </span>
+            <span className="italic">(data do formulário)</span>
+          </div>
+          {extras.map((x, i) => (
+            <div key={i} className="flex flex-wrap items-center gap-2">
+              <Input
+                type="date"
+                className="h-8 w-36"
+                value={x.data}
+                onChange={(e) => altera(i, "data", e.target.value)}
+              />
+              <span className="w-8 text-xs text-muted-foreground">{diaSemana(x.data)}</span>
+              <Input
+                type="number"
+                step="0.001"
+                className="h-8 w-24"
+                title="Toneladas"
+                value={x.toneladas ?? ""}
+                onChange={(e) => altera(i, "toneladas", e.target.value)}
+              />
+              <span className="text-xs text-muted-foreground">t</span>
+              {gordura ? (
+                <>
+                  <Input
+                    type="number"
+                    className="h-8 w-24"
+                    title="Quantidade"
+                    value={x.quantidade ?? ""}
+                    onChange={(e) => altera(i, "quantidade", e.target.value)}
+                  />
+                  <span className="text-xs text-muted-foreground">{unidade || "un"}</span>
+                </>
+              ) : null}
+              <button
+                type="button"
+                title="Remover esta data"
+                className="rounded-md p-1 text-muted-foreground hover:bg-secondary"
+                onClick={() => onExtras(extras.filter((_, j) => j !== i))}
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+          ))}
+          <div className="pt-1 text-xs font-semibold text-secondary-foreground">
+            Serão criadas {nDatas * repetir} carga(s) em {nDatas} data(s) · {n2(tTotal)} t
+          </div>
+        </div>
+      ) : null}
+    </div>
   );
 }

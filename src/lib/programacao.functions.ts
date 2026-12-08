@@ -13,6 +13,7 @@ export const SITUACOES = [
   "carregado",
   "nao_carregado",
   "reprogramado",
+  "suspenso",
   "cancelado",
 ] as const;
 export type Situacao = (typeof SITUACOES)[number];
@@ -251,6 +252,8 @@ export interface CargaForm {
   comentario?: string;
   /** cria N cargas iguais (ex.: 3 carretas no mesmo dia) */
   repetir?: number;
+  /** nova programação com várias datas para o mesmo cliente/produto (uma carga por data × repetir) */
+  datas?: { data: string; toneladas?: number | null; quantidade?: number | null }[];
   /** data de emissão da NF = data em que carregou */
   dataNf?: string | null;
 }
@@ -269,7 +272,25 @@ function validar(i: CargaForm) {
   const frete =
     i?.valorFrete == null || i.valorFrete === ("" as unknown) ? null : Number(i.valorFrete);
   const viagem = VIAGENS.includes(i?.statusViagem as StatusViagem) ? i.statusViagem! : "";
+  const datas = (Array.isArray(i?.datas) ? i.datas : [])
+    .map((d) => {
+      const t =
+        d?.toneladas == null || d.toneladas === ("" as unknown) ? toneladas : Number(d.toneladas);
+      const q =
+        d?.quantidade == null || d.quantidade === ("" as unknown) ? null : Number(d.quantidade);
+      return {
+        data: data(d?.data),
+        toneladas:
+          Number.isFinite(t) && t >= 0 && t <= 200 ? Math.round(t * 1000) / 1000 : toneladas,
+        quantidade: q != null && Number.isFinite(q) ? q : null,
+      };
+    })
+    .filter((d): d is { data: string; toneladas: number; quantidade: number | null } =>
+      Boolean(d.data),
+    )
+    .slice(0, 62);
   return {
+    datas,
     id: ID.test(String(i?.id ?? "")) ? String(i.id) : undefined,
     repetir: Math.min(20, Math.max(1, Math.trunc(Number(i?.repetir) || 1))),
     dataNf: txt(i?.nf, 60) ? data(i?.dataNf) : null,
@@ -317,11 +338,27 @@ export const salvarCarga = createServerFn({ method: "POST" })
         }
       : {};
     if (!p.id) {
-      const linhas = Array.from({ length: p.repetir }, () => ({
-        ...p.linha,
-        ...carregou,
-        criado_por_email: email || null,
-      }));
+      // várias datas de uma vez (mesmo cliente e produto); sem lista, só a data do formulário
+      const datas = p.datas.length
+        ? p.datas
+        : [
+            {
+              data: p.linha.data_carregamento,
+              toneladas: p.linha.toneladas,
+              quantidade: p.linha.quantidade,
+            },
+          ];
+      const linhas = datas.flatMap((d) =>
+        Array.from({ length: p.repetir }, () => ({
+          ...p.linha,
+          data_carregamento: d.data,
+          toneladas: d.toneladas,
+          quantidade: p.datas.length ? (d.quantidade ?? p.linha.quantidade) : p.linha.quantidade,
+          ...carregou,
+          criado_por_email: email || null,
+        })),
+      );
+      if (linhas.length > 200) throw new Error("No máximo 200 cargas por vez.");
       const { data: rows, error } = await sb.from("programacao_cargas").insert(linhas).select("id");
       if (error || !rows) erroSb(error);
       await registrar(
@@ -329,7 +366,7 @@ export const salvarCarga = createServerFn({ method: "POST" })
         email,
         rows.map((r) => r.id as string),
         "Programada",
-        `Carregamento em ${br(p.linha.data_carregamento)} · ${p.linha.cliente}`,
+        `Carregamento em ${[...new Set(datas.map((d) => br(d.data)))].join(", ")} · ${p.linha.cliente}`,
       );
       return { ids: rows.map((r) => r.id as string) };
     }
@@ -339,18 +376,12 @@ export const salvarCarga = createServerFn({ method: "POST" })
       .eq("id", p.id)
       .single();
     if (e0 || !antes) erroSb(e0);
+    // mudar a data aqui é só correção de digitação (não marca como reprogramada);
+    // para reprogramar de verdade use a ação "Reprogramar"
     const mudouData = antes.data_carregamento !== p.linha.data_carregamento;
-    const extra =
-      mudouData && !["carregado", "cancelado"].includes(antes.situacao as string)
-        ? {
-            reprogramada_de: antes.data_carregamento,
-            vezes_reprogramada: Number(antes.vezes_reprogramada ?? 0) + 1,
-            situacao: "reprogramado",
-          }
-        : {};
     const { data: r, error } = await sb
       .from("programacao_cargas")
-      .update({ ...p.linha, ...extra, ...carregou })
+      .update({ ...p.linha, ...carregou })
       .eq("id", p.id)
       .select("id");
     if (error) erroSb(error);
@@ -359,7 +390,7 @@ export const salvarCarga = createServerFn({ method: "POST" })
       sb,
       email,
       [p.id],
-      mudouData ? "Reprogramada" : "Alterada",
+      mudouData ? "Data corrigida" : "Alterada",
       mudouData
         ? `${br(antes.data_carregamento as string)} → ${br(p.linha.data_carregamento)}`
         : "",
@@ -373,6 +404,7 @@ const NOMES: Record<Situacao, string> = {
   carregado: "Carregado",
   nao_carregado: "Não carregado",
   reprogramado: "Reprogramado",
+  suspenso: "Suspenso pelo cliente",
   cancelado: "Cancelado",
 };
 const VIAGEM_NOME: Record<StatusViagem, string> = {
