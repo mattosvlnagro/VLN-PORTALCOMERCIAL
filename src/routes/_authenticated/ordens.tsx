@@ -230,7 +230,7 @@ function Pagina() {
     staleTime: 30_000,
     retry: false,
   });
-  const lista = ordens.data ?? [];
+  const lista = useMemo(() => ordens.data ?? [], [ordens.data]);
   const contagem = useMemo(() => {
     const c: Record<string, number> = { todas: lista.length };
     for (const o of lista) c[o.status] = (c[o.status] ?? 0) + 1;

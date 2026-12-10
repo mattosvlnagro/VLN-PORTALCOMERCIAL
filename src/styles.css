@@ -60,12 +60,13 @@
   --color-sidebar-border: var(--sidebar-border);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-brand-orange: var(--brand-orange);
+  --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 }
 
 :root {
   /* Paleta Vila Nova — verdes da marca (Vila Nova / Puripalma) + laranja Vila Nova */
-  --radius: 0.875rem;
-  --background: oklch(0.971 0.009 134.9); /* #F3F7F1 */
+  --radius: 0.75rem;
+  --background: oklch(0.977 0.005 140); /* #F5F8F4 fundo neutro levemente verde */
   --foreground: oklch(0.225 0.031 153.3); /* #102015 */
   --card: oklch(1 0 0);
   --card-foreground: oklch(0.225 0.031 153.3);
@@ -81,8 +82,8 @@
   --accent-foreground: oklch(0.375 0.081 152.4);
   --destructive: oklch(0.543 0.174 29.7); /* #C0392B */
   --destructive-foreground: oklch(1 0 0);
-  --border: oklch(0.896 0.027 135); /* #D5E1CF */
-  --input: oklch(0.896 0.027 135);
+  --border: oklch(0.915 0.012 140); /* #DFE6DC */
+  --input: oklch(0.885 0.016 140);
   --ring: oklch(0.603 0.146 136); /* #569432 verde-folha */
   --brand-orange: oklch(0.629 0.2 38); /* #E74D0F laranja Vila Nova */
   --chart-1: oklch(0.523 0.135 144.2); /* #2E7D32 */
@@ -144,39 +145,130 @@
   body {
     background-color: var(--color-background);
     color: var(--color-foreground);
+    font-family: var(--font-sans);
+    font-feature-settings: "cv11", "ss01";
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+  }
+  h1,
+  h2,
+  h3 {
+    letter-spacing: -0.01em;
+  }
+  /* rolagem discreta nas tabelas e painéis */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: oklch(0.82 0.02 140) transparent;
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-ring);
+    outline-offset: 2px;
+  }
+}
+
+/* esqueleto de carregamento */
+@keyframes wk-brilho {
+  0% {
+    background-position: -200px 0;
+  }
+  100% {
+    background-position: calc(200px + 100%) 0;
+  }
+}
+.wk-esqueleto {
+  border-radius: 6px;
+  background: linear-gradient(
+    90deg,
+    oklch(0.94 0.01 140) 0,
+    oklch(0.97 0.008 140) 40px,
+    oklch(0.94 0.01 140) 80px
+  );
+  background-size: 200px 100%;
+  animation: wk-brilho 1.3s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .wk-esqueleto {
+    animation: none;
   }
 }
 
 /* ---------- animação de carregamento (leitura do WK) ---------- */
 @keyframes wk-caminhao {
-  0% { transform: translateX(-70px); }
-  100% { transform: translateX(330px); }
+  0% {
+    transform: translateX(-70px);
+  }
+  100% {
+    transform: translateX(330px);
+  }
 }
 @keyframes wk-balanco {
-  0%, 100% { transform: translateY(0); }
-  50% { transform: translateY(-1.2px); }
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-1.2px);
+  }
 }
 @keyframes wk-estrada {
-  to { stroke-dashoffset: -28; }
+  to {
+    stroke-dashoffset: -28;
+  }
 }
 @keyframes wk-roda {
-  to { transform: rotate(360deg); }
+  to {
+    transform: rotate(360deg);
+  }
 }
 @keyframes wk-barra {
-  0% { left: -35%; }
-  100% { left: 100%; }
+  0% {
+    left: -35%;
+  }
+  100% {
+    left: 100%;
+  }
 }
 @keyframes wk-folha {
-  0%, 100% { transform: rotate(-4deg); }
-  50% { transform: rotate(4deg); }
+  0%,
+  100% {
+    transform: rotate(-4deg);
+  }
+  50% {
+    transform: rotate(4deg);
+  }
 }
-.wk-caminhao { animation: wk-caminhao 3.2s linear infinite; }
-.wk-balanco { animation: wk-balanco 0.45s ease-in-out infinite; }
-.wk-estrada { animation: wk-estrada 0.6s linear infinite; }
-.wk-roda { transform-box: fill-box; transform-origin: center; animation: wk-roda 0.6s linear infinite; }
-.wk-folha { transform-box: fill-box; transform-origin: bottom center; animation: wk-folha 2.4s ease-in-out infinite; }
-.wk-barra { animation: wk-barra 1.4s ease-in-out infinite; }
+.wk-caminhao {
+  animation: wk-caminhao 3.2s linear infinite;
+}
+.wk-balanco {
+  animation: wk-balanco 0.45s ease-in-out infinite;
+}
+.wk-estrada {
+  animation: wk-estrada 0.6s linear infinite;
+}
+.wk-roda {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: wk-roda 0.6s linear infinite;
+}
+.wk-folha {
+  transform-box: fill-box;
+  transform-origin: bottom center;
+  animation: wk-folha 2.4s ease-in-out infinite;
+}
+.wk-barra {
+  animation: wk-barra 1.4s ease-in-out infinite;
+}
 @media (prefers-reduced-motion: reduce) {
-  .wk-caminhao, .wk-balanco, .wk-estrada, .wk-roda, .wk-folha, .wk-barra { animation: none; }
-  .wk-caminhao { transform: translateX(130px); }
+  .wk-caminhao,
+  .wk-balanco,
+  .wk-estrada,
+  .wk-roda,
+  .wk-folha,
+  .wk-barra {
+    animation: none;
+  }
+  .wk-caminhao {
+    transform: translateX(130px);
+  }
 }

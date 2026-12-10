@@ -166,7 +166,7 @@ export function DetalheWk({
     queryFn: () => detalheWk({ data: { tipo, id: id ?? "" } }),
     enabled: Boolean(id),
     retry: false,
-    staleTime: 10 * 60 * 1000,
+    // dado do WK: guardado até "Atualizar" (staleTime padrão)
   });
   const d = q.data;
   const hoje = new Date().toISOString().slice(0, 10);

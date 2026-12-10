@@ -50,6 +50,15 @@ import { gerarProgramacaoPdf } from "@/lib/programacao-pdf";
 import { grupoVenda, kgDoItem, resumido } from "@/lib/produto-resumo";
 import transportadorasWk from "@/lib/transportadoras-wk.json";
 import produtosWk from "@/lib/produtos-wk.json";
+import {
+  REGRAS_PADRAO,
+  indiceRegras,
+  paletizar,
+  textoPallet,
+  type BuscaRegra,
+  type Paletes,
+} from "@/lib/paletizacao";
+import { listarRegrasPallet } from "@/lib/paletizacao.functions";
 
 export const Route = createFileRoute("/_authenticated/programacao")({
   component: Pagina,
@@ -110,6 +119,46 @@ const PRODUTOS = Object.values(
   .sort((a, b) => a.resumo.localeCompare(b.resumo, "pt-BR"));
 
 let PESOS: Record<string, number> = {};
+
+/* ------------------------------ paletização (gordura) ------------------------------ */
+let REGRA: BuscaRegra = indiceRegras(REGRAS_PADRAO);
+const DESCRICAO = new Map(
+  Object.values(
+    produtosWk as Record<string, { codigo: string; descricao: string; unidade: string }>,
+  ).map((p) => [p.codigo, p.descricao]),
+);
+/** Pallets da carga de gordura pela regra de paletização (null = granel / sem quantidade). */
+function palletDe(c: {
+  categoria?: CategoriaCarga | undefined;
+  produtoCodigo?: string | undefined;
+  produto?: string | undefined;
+  quantidade?: number | null | undefined;
+  unidade?: string | undefined;
+}): { p: Paletes; texto: string; porPallet: number } | { semRegra: true } | null {
+  if (c.categoria !== "Gordura" || !c.quantidade || !(c.quantidade > 0)) return null;
+  const cod = c.produtoCodigo ?? "";
+  const rg = REGRA(cod, DESCRICAO.get(cod) ?? c.produto ?? "");
+  if (!rg) return { semRegra: true };
+  const p = paletizar(c.quantidade, rg.qtdPallet);
+  return { p, texto: textoPallet(p, c.unidade || rg.tipo), porPallet: rg.qtdPallet };
+}
+/** Soma de pallets (fração) e quantas cargas não fecham pallet. */
+function somaPallets(l: Carga[]) {
+  let pal = 0;
+  let cheios = 0;
+  let sobra = 0;
+  for (const c of l) {
+    const x = palletDe(c);
+    if (x && "p" in x) {
+      pal += x.p.fracao;
+      cheios += x.p.cheios;
+      if (x.p.sobra) sobra += 1;
+    }
+  }
+  return { pal, cheios, sobra };
+}
+const nPal = (v: number) =>
+  `${v.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} pallet${Math.abs(v - 1) < 1e-9 ? "" : "s"}`;
 const toneladasDe = (codigo: string, produto: string, unidade: string, q: number) => {
   const tab = PESOS[codigo] ?? PESOS[codigo.replace(/\D/g, "").padStart(8, "0")];
   return Math.round((kgDoItem(codigo, produto, unidade, q, q * 1e6, tab) / 1000) * 1000) / 1000;
@@ -218,6 +267,14 @@ function Pagina() {
     retry: false,
   });
   if (pesos.data) PESOS = pesos.data;
+  // regras de paletização (as mesmas da tela Pedidos)
+  const regrasQ = useQuery({
+    queryKey: ["regras-paletizacao"],
+    queryFn: () => listarRegrasPallet(),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  REGRA = useMemo(() => indiceRegras(regrasQ.data?.regras ?? REGRAS_PADRAO), [regrasQ.data]);
 
   const q = useQuery({
     queryKey: ["programacao", inicio, fim],
@@ -315,6 +372,8 @@ function Pagina() {
       "Carga (t)",
       "Qtde",
       "Unidade",
+      "Pallets",
+      "Paletização",
       "Situação",
       "Pedido",
       "Data de entrega",
@@ -340,6 +399,12 @@ function Pagina() {
         num(c.toneladas),
         num(c.quantidade),
         c.unidade,
+        ...(() => {
+          const x = palletDe(c);
+          if (!x) return ["", ""];
+          if ("semRegra" in x) return ["", "sem regra de paletização"];
+          return [String(x.p.cheios), x.texto];
+        })(),
         SIT[c.situacao].label,
         c.pedidoNumero,
         c.dataEntrega ? dataBR(c.dataEntrega) : "",
@@ -403,15 +468,17 @@ function Pagina() {
 
   return (
     <PageGuard page="wk_programacao">
-      <div className="mx-auto max-w-[1400px] space-y-5">
+      <div className="space-y-5">
         {/* cabeçalho */}
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
-            <h1 className="text-2xl font-bold text-secondary-foreground">
+            <h1 className="text-2xl font-semibold leading-tight tracking-tight sm:text-[26px] text-foreground">
               Programação de carregamento
             </h1>
             <p className="mt-0.5 text-sm text-muted-foreground">
-              {ativas.length} cargas · {t2(somaT(ativas))} · {nCarregadas} carregadas
+              {ativas.length} cargas · {t2(somaT(ativas))}
+              {cat === "Gordura" ? ` · ${nPal(somaPallets(ativas).pal)}` : ""} · {nCarregadas}{" "}
+              carregadas
               {nAtrasadas ? (
                 <span className="font-semibold text-[#B3261E]"> · {nAtrasadas} atrasada(s)</span>
               ) : null}
@@ -420,7 +487,7 @@ function Pagina() {
               ) : null}
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border bg-card p-0.5">
               {(["Granel", "Gordura"] as CategoriaCarga[]).map((k) => (
                 <button
@@ -639,7 +706,7 @@ function Pagina() {
                   ) : null}
                   <th className="px-3 py-2.5">Data</th>
                   <th className="px-3 py-2.5">Produto</th>
-                  <th className="px-3 py-2.5">Cliente</th>
+                  <th className="min-w-[260px] px-3 py-2.5">Cliente</th>
                   <th className="px-3 py-2.5 text-right">Carga</th>
                   <th className="px-3 py-2.5">Transportadora</th>
                   <th className="px-3 py-2.5">Situação</th>
@@ -737,10 +804,35 @@ function Pagina() {
                                   {n2(c.quantidade)} {c.unidade}
                                 </div>
                               ) : null}
+                              {(() => {
+                                const x = palletDe(c);
+                                if (!x) return null;
+                                if ("semRegra" in x)
+                                  return (
+                                    <div className="text-[11px] text-[#B3261E]">
+                                      sem regra de paletização
+                                    </div>
+                                  );
+                                return (
+                                  <div
+                                    className={`max-w-[220px] whitespace-normal text-[11px] font-medium ${
+                                      x.p.sobra ? "text-[#B45309]" : "text-[#1F6B35]"
+                                    }`}
+                                    title={`${x.porPallet} ${c.unidade || "un"} por pallet`}
+                                  >
+                                    {x.texto}
+                                  </div>
+                                );
+                              })()}
                             </td>
                             <td className="whitespace-nowrap px-3 py-2.5">
                               {c.transportadora ? (
-                                <span>{c.transportadora}</span>
+                                <span
+                                  className="block max-w-[240px] truncate"
+                                  title={c.transportadora}
+                                >
+                                  {c.transportadora}
+                                </span>
                               ) : (
                                 <span className="text-xs text-[#B3261E]">a definir</span>
                               )}
@@ -942,6 +1034,7 @@ function ProximosDias({
       {lista.map((d) => {
         const l = cargas.filter((c) => c.dataCarregamento === d && pendente(c));
         const t = l.reduce((s, c) => s + c.toneladas, 0);
+        const pal = l.some((c) => c.categoria === "Gordura") ? somaPallets(l).pal : null;
         const chamar = l.filter((c) => chamarEm(c) <= hoje && c.situacao !== "patio").length;
         const porTransp = [...groupBy(l, (c) => c.transportadora || "a definir")]
           .map(([k, v]) => `${k}: ${v.length}`)
@@ -978,7 +1071,7 @@ function ProximosDias({
               </span>
             </div>
             <div className="text-[11px] text-muted-foreground">
-              {l.length ? `${Math.round(t)} t` : "—"}
+              {l.length ? `${Math.round(t)} t${pal != null ? ` · ${nPal(pal)}` : ""}` : "—"}
               {chamar ? <span className="ml-1 font-semibold text-[#C77C0E]">· chamar</span> : null}
             </div>
           </button>
@@ -1550,6 +1643,30 @@ function EditarCarga({
                     placeholder="CX, BD…"
                   />
                 </Campo>
+                {(() => {
+                  const x = palletDe(f);
+                  if (!x) return null;
+                  return (
+                    <div
+                      className={`col-span-2 self-end rounded-md border px-3 py-2 text-xs ${
+                        "semRegra" in x
+                          ? "border-[#F2C7C3] bg-[#FBE4E2] text-[#B3261E]"
+                          : x.p.sobra
+                            ? "border-[#F3D9AE] bg-[#FDF0DD] text-[#8A5300]"
+                            : "border-[#BFE3C8] bg-[#E7F5EA] text-[#1F6B35]"
+                      }`}
+                    >
+                      {"semRegra" in x ? (
+                        "Produto sem regra de paletização (cadastre em Pedidos → Regras de paletização)."
+                      ) : (
+                        <>
+                          <b>Paletização:</b> {x.texto}
+                          <span className="opacity-80"> · {x.porPallet} por pallet</span>
+                        </>
+                      )}
+                    </div>
+                  );
+                })()}
               </>
             ) : null}
             <Campo label="Transportadora" className="col-span-2">

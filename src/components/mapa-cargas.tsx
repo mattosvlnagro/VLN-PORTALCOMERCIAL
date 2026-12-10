@@ -1,6 +1,7 @@
 /**
  * Mapa das cargas ainda pendentes de entrega (saldo a faturar dos pedidos do WK).
- * Um ponto por cliente/município e linha (Granel · Gordura), tamanho pela tonelagem.
+ * Um ponto por cliente/município e linha (Granel · Gordura), tamanho pela quantidade:
+ * granel em toneladas, gordura em pallets (regras de paletização).
  * Coordenadas: sede do município (IBGE) — o WK não informa latitude/longitude.
  * Leaflet é carregado só no navegador.
  */
@@ -10,16 +11,30 @@ import type { PedidoLinha } from "@/lib/pedidos.server";
 import { kgDoItem, resumido } from "@/lib/produto-resumo";
 import { Check, MapPin, Truck, X } from "lucide-react";
 import type { AlvoChamado, Chamado } from "@/lib/chamados.functions";
+import {
+  indiceRegras,
+  paletizar,
+  textoPallet,
+  type BuscaRegra,
+  type RegraPallet,
+} from "@/lib/paletizacao";
 
 export type LinhaMapa = "Granel" | "Gordura" | "Ambos";
 
 const COR: Record<"Granel" | "Gordura", string> = { Granel: "#E74D0F", Gordura: "#1D4ED8" };
 
+/**
+ * Atenção: nos campos `toneladas` abaixo a medida segue a linha do ponto —
+ * toneladas no granel e pallets na gordura (ver `med`).
+ */
 interface ItemPonto {
   produto: string;
   unidade: string;
   pendente: number;
   toneladas: number;
+  pallet: string; // gordura: "2 pallets + não fecha pallet: 30 BD, faltam 34"
+  semRegra: boolean; // gordura sem regra de paletização
+  porPallet: number; // gordura: unidades por pallet (0 = sem regra / granel)
 }
 interface PedidoPonto {
   id: string;
@@ -58,6 +73,9 @@ const norm = (s: string) =>
     .replace(/[^a-z]/g, "");
 
 const nf = (v: number, d = 1) => v.toLocaleString("pt-BR", { maximumFractionDigits: d });
+/** Medida da linha: granel em toneladas, gordura em pallets. */
+const med = (cat: "Granel" | "Gordura") => (cat === "Gordura" ? "pallets" : "t");
+const fq = (v: number, cat: "Granel" | "Gordura") => `${nf(v)} ${med(cat)}`;
 const dataBr = (iso: string | null) => (iso ? iso.split("-").reverse().join("/") : "—");
 const dataHora = (iso: string) => {
   const d = new Date(iso);
@@ -94,6 +112,7 @@ function montarPontos(
   pedidos: PedidoLinha[],
   coords: Record<string, [number, number]>,
   chamados: Record<string, Chamado>,
+  regra: BuscaRegra,
 ): { pontos: Ponto[]; semLocal: string[] } {
   const m = new Map<string, Ponto>();
   const semLocal = new Set<string>();
@@ -126,16 +145,43 @@ function montarPontos(
         };
         m.set(chave, pt);
       }
-      const its: ItemPonto[] = itens.map((i) => ({
-        produto:
-          resumido(i.produtoCodigo, i.produto) === "OUTROS"
-            ? i.produto
-            : resumido(i.produtoCodigo, i.produto),
-        unidade: i.unidade,
-        pendente: i.pendente,
-        toneladas:
-          kgDoItem(i.produtoCodigo, i.produto, i.unidade, i.pendente, i.pendente * 1e6) / 1000,
-      }));
+      const its: ItemPonto[] = itens.map((i) => {
+        const base = {
+          produto:
+            resumido(i.produtoCodigo, i.produto) === "OUTROS"
+              ? i.produto
+              : resumido(i.produtoCodigo, i.produto),
+          unidade: i.unidade,
+          pendente: i.pendente,
+        };
+        if (cat === "Granel")
+          return {
+            ...base,
+            toneladas:
+              kgDoItem(i.produtoCodigo, i.produto, i.unidade, i.pendente, i.pendente * 1e6) / 1000,
+            pallet: "",
+            semRegra: false,
+            porPallet: 0,
+          };
+        // gordura: pallets pela regra de paletização do produto
+        const rg = regra(i.produtoCodigo, i.produto);
+        if (!rg)
+          return {
+            ...base,
+            toneladas: 0,
+            pallet: "sem regra de paletização",
+            semRegra: true,
+            porPallet: 0,
+          };
+        const pl = paletizar(i.pendente, rg.qtdPallet);
+        return {
+          ...base,
+          toneladas: pl.fracao,
+          pallet: textoPallet(pl, i.unidade),
+          semRegra: false,
+          porPallet: rg.qtdPallet,
+        };
+      });
       const t = its.reduce((s, i) => s + i.toneladas, 0);
       pt.pedidos.push({
         id: p.id,
@@ -189,32 +235,32 @@ function popupHtml(pt: Ponto, podeMarcar: boolean) {
       const itens = p.itens
         .map(
           (i) =>
-            `<tr><td style="padding:1px 8px 1px 0">${esc(i.produto)}</td><td style="text-align:right;white-space:nowrap">${nf(i.pendente, 2)} ${esc(i.unidade)}</td><td style="text-align:right;color:#64748b;white-space:nowrap;padding-left:8px">${nf(i.toneladas, 2)} t</td></tr>`,
+            `<tr><td style="padding:1px 8px 1px 0">${esc(i.produto)}</td><td style="text-align:right;white-space:nowrap">${nf(i.pendente, 2)} ${esc(i.unidade)}</td><td style="text-align:right;white-space:nowrap;padding-left:8px;${i.semRegra ? "color:#B3261E" : /não fecha/.test(i.pallet) ? "color:#B45309" : "color:#64748b"}">${pt.categoria === "Gordura" ? esc(i.pallet) : `${nf(i.toneladas, 2)} t`}</td></tr>`,
         )
         .join("");
       const atraso =
         p.diasAtraso !== null
           ? ` <span style="color:#B3261E;font-weight:600">· ${p.diasAtraso} d de atraso</span>`
           : "";
-      return `<div style="margin-top:8px"><div style="font-weight:600">Pedido ${esc(p.numero)} <span style="font-weight:400;color:#64748b">· entrega ${dataBr(p.entrega)}</span>${atraso}</div>${p.remessaDe ? `<div style="font-size:11px;color:#B45309;font-weight:600">Remessa de ${esc(p.remessaDe)}</div>` : ""}<div style="font-size:11px;color:#64748b">${esc(p.situacao)}${p.chamado && (p.chamadoTotal || p.jaChamado > 0.001) ? ` · <b style="color:#15803D">${p.chamadoTotal ? "veículo chamado" : `${nf(p.jaChamado)} t chamadas`} em ${dataHora(p.chamado.em)}</b>` : ""}</div><table style="width:100%;font-size:12px">${itens}</table></div>`;
+      return `<div style="margin-top:8px"><div style="font-weight:600">Pedido ${esc(p.numero)} <span style="font-weight:400;color:#64748b">· entrega ${dataBr(p.entrega)}</span>${atraso}</div>${p.remessaDe ? `<div style="font-size:11px;color:#B45309;font-weight:600">Remessa de ${esc(p.remessaDe)}</div>` : ""}<div style="font-size:11px;color:#64748b">${esc(p.situacao)}${p.chamado && (p.chamadoTotal || p.jaChamado > 0.001) ? ` · <b style="color:#15803D">${p.chamadoTotal ? "veículo chamado" : `${fq(p.jaChamado, pt.categoria)} chamados`} em ${dataHora(p.chamado.em)}</b>` : ""}</div><table style="width:100%;font-size:12px">${itens}</table></div>`;
     })
     .join("");
   return `<div style="min-width:260px;max-width:360px;font-family:inherit">
     <div style="display:flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:50%;background:${COR[pt.categoria]}"></span><span style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#64748b">${pt.categoria}</span></div>
     <div style="font-size:14px;font-weight:700;margin-top:2px">${esc(pt.cliente)}</div>
-    <div style="color:#64748b">${esc(pt.municipio)}/${esc(pt.uf)} · <b style="color:#0f172a">${nf(pt.toneladas)} t</b> ${pt.chamado ? "com veículo chamado" : "a chamar"}${pt.jaChamado > 0.001 ? ` · <b style="color:#15803D">${nf(pt.jaChamado)} t já chamadas</b>` : ""}</div>
+    <div style="color:#64748b">${esc(pt.municipio)}/${esc(pt.uf)} · <b style="color:#0f172a">${fq(pt.toneladas, pt.categoria)}</b> ${pt.chamado ? "com veículo chamado" : "a chamar"}${pt.jaChamado > 0.001 ? ` · <b style="color:#15803D">${fq(pt.jaChamado, pt.categoria)} já chamados</b>` : ""}</div>
     <div style="max-height:260px;overflow:auto">${linhas}</div>
     ${
       podeMarcar
         ? pt.chamado
           ? `<button type="button" data-acao="desmarcar" style="margin-top:10px;width:100%;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid #CBD5E1;background:#fff;color:#334155">Desmarcar veículo chamado</button>`
           : `<div style="margin-top:10px;display:flex;gap:6px;align-items:center">
-              <input data-t type="number" min="0" step="0.5" value="${Math.round(pt.toneladas * 100) / 100}" style="width:80px;padding:4px 6px;border:1px solid #CBD5E1;border-radius:6px;font-size:12px" title="Toneladas do veículo chamado (menos que o total = entrega parcial)" />
-              <span style="font-size:12px;color:#64748b">t</span>
+              <input data-t type="number" min="0" step="${pt.categoria === "Gordura" ? 1 : 0.5}" value="${Math.round(pt.toneladas * 100) / 100}" style="width:80px;padding:4px 6px;border:1px solid #CBD5E1;border-radius:6px;font-size:12px" title="${pt.categoria === "Gordura" ? "Pallets" : "Toneladas"} do veículo chamado (menos que o total = entrega parcial)" />
+              <span style="font-size:12px;color:#64748b">${med(pt.categoria)}</span>
               <button type="button" data-acao="marcar" style="flex:1;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:600;cursor:pointer;border:1px solid #15803D;background:#15803D;color:#fff">Marcar veículo chamado</button>
             </div>
-            <div style="font-size:11px;color:#64748b;margin-top:3px">Menos que ${nf(pt.toneladas)} t = entrega parcial (o resto fica no mapa)</div>
-            ${pt.jaChamado > 0.001 ? `<button type="button" data-acao="desmarcar" style="margin-top:6px;width:100%;padding:4px 10px;border-radius:6px;font-size:11px;cursor:pointer;border:1px solid #CBD5E1;background:#fff;color:#334155">Desmarcar as ${nf(pt.jaChamado)} t já chamadas</button>` : ""}`
+            <div style="font-size:11px;color:#64748b;margin-top:3px">Menos que ${fq(pt.toneladas, pt.categoria)} = entrega parcial (o resto fica no mapa)</div>
+            ${pt.jaChamado > 0.001 ? `<button type="button" data-acao="desmarcar" style="margin-top:6px;width:100%;padding:4px 10px;border-radius:6px;font-size:11px;cursor:pointer;border:1px solid #CBD5E1;background:#fff;color:#334155">Desmarcar ${fq(pt.jaChamado, pt.categoria)} já chamados</button>` : ""}`
         : ""
     }
   </div>`;
@@ -227,6 +273,7 @@ export function MapaCargas({
   chamados,
   podeMarcar,
   onMarcar,
+  regras,
 }: {
   pedidos: PedidoLinha[];
   linhaInicial: LinhaMapa;
@@ -234,6 +281,7 @@ export function MapaCargas({
   chamados: Record<string, Chamado>;
   podeMarcar: boolean;
   onMarcar: (alvos: AlvoChamado[], marcar: boolean) => Promise<void>;
+  regras: RegraPallet[];
 }) {
   const [linha, setLinha] = useState<LinhaMapa>(linhaInicial);
   const [coords, setCoords] = useState<Record<string, [number, number]> | null>(null);
@@ -267,8 +315,11 @@ export function MapaCargas({
   }, []);
 
   const { pontos: todosPontos, semLocal } = useMemo(
-    () => (coords ? montarPontos(pedidos, coords, chamados) : { pontos: [], semLocal: [] }),
-    [pedidos, coords, chamados],
+    () =>
+      coords
+        ? montarPontos(pedidos, coords, chamados, indiceRegras(regras))
+        : { pontos: [], semLocal: [] },
+    [pedidos, coords, chamados, regras],
   );
   // situações presentes (na linha escolhida), com quantos pedidos cada
   const opcoesSituacao = useMemo(() => {
@@ -369,6 +420,18 @@ export function MapaCargas({
       setParcial(null);
     }
   }
+  // produtos de gordura sem regra de paletização (ficam com 0 pallet no mapa)
+  const semRegra = useMemo(
+    () => [
+      ...new Set(
+        pontos
+          .filter((p) => p.categoria === "Gordura")
+          .flatMap((p) => p.pedidos.flatMap((x) => x.itens.filter((i) => i.semRegra)))
+          .map((i) => i.produto),
+      ),
+    ],
+    [pontos],
+  );
   const marcarRef = useRef(marcar);
   marcarRef.current = marcar;
   const resumo = useMemo(() => {
@@ -423,9 +486,21 @@ export function MapaCargas({
     if (!L || !m || !g) return;
     g.clearLayers();
     marcadores.current.clear();
-    const max = Math.max(1, ...visiveis.map((p) => p.toneladas));
-    for (const pt of [...visiveis].sort((a, b) => b.toneladas - a.toneladas)) {
-      const r = 7 + 23 * Math.sqrt(pt.toneladas / max);
+    // granel (t) e gordura (pallets) têm escalas próprias
+    const max = {
+      Granel: Math.max(
+        1,
+        ...visiveis.filter((p) => p.categoria === "Granel").map((p) => p.toneladas),
+      ),
+      Gordura: Math.max(
+        1,
+        ...visiveis.filter((p) => p.categoria === "Gordura").map((p) => p.toneladas),
+      ),
+    };
+    for (const pt of [...visiveis].sort(
+      (a, b) => b.toneladas / max[b.categoria] - a.toneladas / max[a.categoria],
+    )) {
+      const r = 7 + 23 * Math.sqrt(pt.toneladas / max[pt.categoria]);
       const mk = L.circleMarker([pt.lat, pt.lng], {
         radius: r,
         color: pt.chamado ? "#15803D" : pt.atrasado ? "#B3261E" : "#ffffff",
@@ -435,7 +510,7 @@ export function MapaCargas({
         fillOpacity: pt.chamado ? 0.55 : 0.78,
       })
         .bindTooltip(
-          `<b>${esc(pt.cliente)}</b><br>${esc(pt.municipio)}/${esc(pt.uf)} · ${nf(pt.toneladas)} t`,
+          `<b>${esc(pt.cliente)}</b><br>${esc(pt.municipio)}/${esc(pt.uf)} · ${fq(pt.toneladas, pt.categoria)}`,
           {
             direction: "top",
           },
@@ -491,7 +566,10 @@ export function MapaCargas({
     setTimeout(() => marcadores.current.get(pt.chave)?.openPopup(), 650);
   }
 
-  const totalVis = visiveis.reduce((s, p) => s + p.toneladas, 0);
+  const totalVis = {
+    t: visiveis.filter((p) => p.categoria === "Granel").reduce((s, p) => s + p.toneladas, 0),
+    pal: visiveis.filter((p) => p.categoria === "Gordura").reduce((s, p) => s + p.toneladas, 0),
+  };
 
   return (
     <div
@@ -533,7 +611,7 @@ export function MapaCargas({
             <span className="text-muted-foreground">granel · {resumo.Granel.c} pontos</span>
           </span>
           <span>
-            <b style={{ color: COR.Gordura }}>{nf(resumo.Gordura.t)} t</b>{" "}
+            <b style={{ color: COR.Gordura }}>{nf(resumo.Gordura.t)} pallets</b>{" "}
             <span className="text-muted-foreground">
               gordura · {resumo.Gordura.c} pontos
               {resumo.Gordura.un.length ? ` · ${porUnidade(resumo.Gordura.un)}` : ""}
@@ -621,7 +699,7 @@ export function MapaCargas({
               Gordura
             </div>
             <div className="mt-1 text-muted-foreground">
-              Tamanho = toneladas a entregar · borda vermelha = pedido atrasado
+              Tamanho = granel em toneladas · gordura em pallets · borda vermelha = pedido atrasado
               {verChamados ? " · cinza tracejado = veículo já chamado" : ""}
             </div>
           </div>
@@ -633,8 +711,20 @@ export function MapaCargas({
           }`}
         >
           <div className="border-b px-3 py-2 text-sm">
-            <b>{visiveis.length}</b> pontos · <b>{nf(totalVis)} t</b> a entregar
+            <b>{visiveis.length}</b> pontos ·{" "}
+            {linha !== "Gordura" ? <b>{nf(totalVis.t)} t</b> : null}
+            {linha === "Ambos" ? " + " : null}
+            {linha !== "Granel" ? <b>{nf(totalVis.pal)} pallets</b> : null} a entregar
           </div>
+          {semRegra.length && linha !== "Granel" ? (
+            <div
+              className="border-b bg-[#FBE4E2] px-3 py-1.5 text-xs text-[#B3261E]"
+              title={semRegra.join("\n")}
+            >
+              {semRegra.length} produto(s) de gordura sem regra de paletização (contam 0 pallet):{" "}
+              {semRegra.join(", ")}. Cadastre em Pedidos → Regras de paletização.
+            </div>
+          ) : null}
           <div className="flex-1 overflow-auto">
             {visiveis.length === 0 ? (
               <div className="p-4 text-sm text-muted-foreground">
@@ -665,7 +755,7 @@ export function MapaCargas({
                         <div className="flex items-baseline justify-between gap-2">
                           <span className="truncate font-medium">{pt.cliente}</span>
                           <span className="shrink-0 font-semibold tabular-nums">
-                            {nf(pt.toneladas)} t
+                            {fq(pt.toneladas, pt.categoria)}
                           </span>
                         </div>
                         <div className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -693,6 +783,32 @@ export function MapaCargas({
                               </span>
                             </div>
                           ))}
+                          {pt.categoria === "Gordura"
+                            ? (() => {
+                                // pallet por produto (somando os pedidos do ponto)
+                                const linhas = [...prods].map(([nome, is]) => {
+                                  if (is.some((i) => i.semRegra))
+                                    return { nome, txt: "sem regra de paletização", alerta: true };
+                                  const pl = paletizar(
+                                    is.reduce((s, i) => s + i.pendente, 0),
+                                    is[0]?.porPallet ?? 0,
+                                  );
+                                  return {
+                                    nome,
+                                    txt: textoPallet(pl, is[0]?.unidade ?? ""),
+                                    alerta: pl.sobra > 0,
+                                  };
+                                });
+                                return linhas.map((l) => (
+                                  <div
+                                    key={`p-${l.nome}`}
+                                    className={`text-[11px] ${l.alerta ? "text-[#B45309]" : "text-muted-foreground"}`}
+                                  >
+                                    ↳ {l.txt}
+                                  </div>
+                                ));
+                              })()
+                            : null}
                         </div>
                         <div className="mt-1.5 flex items-center gap-2">
                           {pt.chamado ? (
@@ -706,7 +822,8 @@ export function MapaCargas({
                           ) : pt.jaChamado > 0.001 ? (
                             <span className="inline-flex items-center gap-1 text-xs font-medium text-[#15803D]">
                               <Check className="h-3.5 w-3.5" />
-                              {nf(pt.jaChamado)} t já chamadas · faltam {nf(pt.toneladas)} t
+                              {fq(pt.jaChamado, pt.categoria)} já chamados · faltam{" "}
+                              {fq(pt.toneladas, pt.categoria)}
                             </span>
                           ) : null}
                           {podeMarcar ? (
@@ -755,13 +872,15 @@ export function MapaCargas({
                             <input
                               type="number"
                               min="0"
-                              step="0.5"
+                              step={pt.categoria === "Gordura" ? 1 : 0.5}
                               autoFocus
                               value={parcial.t}
                               onChange={(e) => setParcial({ chave: pt.chave, t: e.target.value })}
                               className="h-7 w-20 rounded border bg-background px-1.5 text-right"
                             />
-                            <span className="text-muted-foreground">t de {nf(pt.toneladas)} t</span>
+                            <span className="text-muted-foreground">
+                              {med(pt.categoria)} de {fq(pt.toneladas, pt.categoria)}
+                            </span>
                             <button
                               type="button"
                               className="ml-auto rounded bg-[#15803D] px-2 py-1 font-medium text-white disabled:opacity-50"

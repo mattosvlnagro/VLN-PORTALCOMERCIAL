@@ -15,7 +15,16 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { ArrowDown, ArrowUp } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  ChevronLeft,
+  ChevronRight,
+  Database,
+  Inbox,
+  RefreshCw,
+} from "lucide-react";
 import { FiltersBar, type FilterDef } from "@/components/filters-bar";
 import { Button } from "@/components/ui/button";
 import {
@@ -100,12 +109,14 @@ export function PageHeader({
   right?: ReactNode;
 }) {
   return (
-    <div className="flex flex-wrap items-end justify-between gap-3">
-      <div>
-        <h1 className="text-2xl font-bold text-secondary-foreground">{title}</h1>
-        {subtitle ? <p className="text-sm text-muted-foreground">{subtitle}</p> : null}
+    <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3 pb-1">
+      <div className="min-w-0">
+        <h1 className="text-2xl font-semibold leading-tight tracking-tight sm:text-[26px] text-foreground">
+          {title}
+        </h1>
+        {subtitle ? <p className="mt-1 text-sm text-muted-foreground">{subtitle}</p> : null}
       </div>
-      {right}
+      {right ? <div className="flex flex-wrap items-center gap-2">{right}</div> : null}
     </div>
   );
 }
@@ -122,29 +133,50 @@ export function Kpi({
   tone?: "default" | "alerta" | "bom";
 }) {
   return (
-    <div className="rounded-2xl border bg-card px-4 py-3 shadow-[0_6px_18px_rgba(10,24,14,0.05)]">
-      <div className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+    <div
+      className={
+        "relative overflow-hidden rounded-xl border bg-card px-4 py-3.5 shadow-[0_1px_2px_rgba(16,32,21,0.04)] " +
+        "before:absolute before:inset-y-0 before:left-0 before:w-[3px] " +
+        (tone === "alerta"
+          ? "before:bg-[#D2453A]"
+          : tone === "bom"
+            ? "before:bg-[#2E8B4A]"
+            : "before:bg-transparent")
+      }
+    >
+      <div className="truncate text-xs font-medium text-muted-foreground" title={label}>
         {label}
       </div>
-      <div
-        className={
-          "mt-1 text-xl font-bold tabular-nums " +
-          (tone === "alerta"
-            ? "text-[#B3261E]"
-            : tone === "bom"
-              ? "text-[#1F6B35]"
-              : "text-secondary-foreground")
-        }
-      >
-        {value}
-      </div>
-      {hint ? <div className="mt-0.5 text-xs text-muted-foreground">{hint}</div> : null}
+      {value === "…" || value === "..." ? (
+        <div className="wk-esqueleto mt-2 h-6 w-24" aria-label="carregando" />
+      ) : (
+        <div
+          className={
+            "mt-1 truncate text-[22px] font-semibold leading-tight tracking-tight tabular-nums " +
+            (tone === "alerta"
+              ? "text-[#B3261E]"
+              : tone === "bom"
+                ? "text-[#1F6B35]"
+                : "text-foreground")
+          }
+        >
+          {value}
+        </div>
+      )}
+      {hint ? (
+        <div className="mt-1 line-clamp-2 text-xs leading-snug text-muted-foreground">{hint}</div>
+      ) : null}
     </div>
   );
 }
 
 export function KpiGrid({ children }: { children: ReactNode }) {
-  return <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">{children}</div>;
+  // colunas automáticas: os cartões sempre preenchem a linha (sem "sobra" na última)
+  return (
+    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,170px),1fr))] gap-3">
+      {children}
+    </div>
+  );
 }
 
 export function Painel({
@@ -163,14 +195,14 @@ export function Painel({
   return (
     <section
       className={
-        "rounded-2xl border bg-card p-4 shadow-[0_6px_18px_rgba(10,24,14,0.05)] " +
+        "rounded-xl border bg-card p-4 shadow-[0_1px_2px_rgba(16,32,21,0.04)] sm:p-5 " +
         (className ?? "")
       }
     >
-      <div className="mb-3 flex items-start justify-between gap-2">
-        <div>
-          <h2 className="text-sm font-semibold text-secondary-foreground">{title}</h2>
-          {subtitle ? <p className="text-xs text-muted-foreground">{subtitle}</p> : null}
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-2">
+        <div className="min-w-0">
+          <h2 className="text-[15px] font-semibold text-foreground">{title}</h2>
+          {subtitle ? <p className="mt-0.5 text-xs text-muted-foreground">{subtitle}</p> : null}
         </div>
         {right}
       </div>
@@ -181,7 +213,8 @@ export function Painel({
 
 export function Vazio({ children }: { children: ReactNode }) {
   return (
-    <div className="flex h-40 items-center justify-center rounded-lg border border-dashed text-sm text-muted-foreground">
+    <div className="flex min-h-40 flex-col items-center justify-center gap-2 rounded-lg border border-dashed px-4 py-8 text-sm text-muted-foreground">
+      <Inbox className="h-6 w-6 opacity-50" />
       {children}
     </div>
   );
@@ -626,21 +659,25 @@ export function TabelaPaginada({
   if (!rows.length) return <Vazio>{vazio}</Vazio>;
   return (
     <div className="space-y-2">
-      <div className="overflow-x-auto rounded-xl border">
+      <div className="max-h-[70vh] overflow-auto rounded-lg border">
         <Table>
-          <TableHeader>
-            <TableRow className="bg-secondary/60">
+          <TableHeader className="sticky top-0 z-10 bg-[#F3F6F2] shadow-[0_1px_0_var(--color-border)]">
+            <TableRow className="hover:bg-transparent">
               {colunas.map((c) => (
                 <TableHead
                   key={c.key}
                   className={
-                    (c.align === "right" ? "text-right " : "") + "whitespace-nowrap text-xs"
+                    (c.align === "right" ? "text-right " : "") +
+                    "h-10 whitespace-nowrap text-[11px] font-semibold uppercase tracking-wide text-muted-foreground"
                   }
                 >
                   {c.sort && onSort ? (
                     <button
                       type="button"
-                      className="inline-flex items-center gap-1 font-semibold"
+                      className={
+                        "group inline-flex items-center gap-1 uppercase hover:text-foreground " +
+                        (sort === c.key ? "text-foreground" : "")
+                      }
                       onClick={() => onSort(c.key)}
                     >
                       {c.label}
@@ -650,7 +687,9 @@ export function TabelaPaginada({
                         ) : (
                           <ArrowUp className="h-3 w-3" />
                         )
-                      ) : null}
+                      ) : (
+                        <ArrowUpDown className="h-3 w-3 opacity-0 transition-opacity group-hover:opacity-50" />
+                      )}
                     </button>
                   ) : (
                     c.label
@@ -663,7 +702,9 @@ export function TabelaPaginada({
             {rows.map((r, i) => (
               <TableRow
                 key={String(r["id"] ?? r["nf"] ?? i)}
-                className={onRow ? "cursor-pointer" : undefined}
+                className={
+                  "even:bg-[#FAFCF9] hover:bg-[#EEF5EC] " + (onRow ? "cursor-pointer" : "")
+                }
                 onClick={onRow ? () => onRow(r) : undefined}
               >
                 {colunas.map((c) => (
@@ -671,7 +712,7 @@ export function TabelaPaginada({
                     key={c.key}
                     className={
                       (c.align === "right" ? "text-right tabular-nums " : "") +
-                      "text-xs " +
+                      "py-2.5 text-[13px] " +
                       (c.className ?? "")
                     }
                   >
@@ -684,26 +725,50 @@ export function TabelaPaginada({
         </Table>
       </div>
       {total > pageSize ? (
-        <div className="flex items-center justify-between text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
           <span>
-            {n0(page * pageSize + 1)}–{n0(Math.min(total, (page + 1) * pageSize))} de {n0(total)}
+            <b className="font-semibold text-foreground">
+              {n0(page * pageSize + 1)}–{n0(Math.min(total, (page + 1) * pageSize))}
+            </b>{" "}
+            de {n0(total)} registros
           </span>
-          <div className="flex gap-2">
+          <div className="flex items-center gap-1">
             <Button
               variant="outline"
               size="sm"
+              className="h-8 px-2"
               disabled={page === 0}
               onClick={() => onPage(page - 1)}
+              aria-label="Página anterior"
             >
-              Anterior
+              <ChevronLeft className="h-4 w-4" />
             </Button>
+            {paginas(page, Math.ceil(total / pageSize)).map((p, i) =>
+              p < 0 ? (
+                <span key={`e${i}`} className="px-1">
+                  …
+                </span>
+              ) : (
+                <Button
+                  key={p}
+                  variant={p === page ? "default" : "ghost"}
+                  size="sm"
+                  className="h-8 min-w-8 px-2 tabular-nums"
+                  onClick={() => onPage(p)}
+                >
+                  {p + 1}
+                </Button>
+              ),
+            )}
             <Button
               variant="outline"
               size="sm"
+              className="h-8 px-2"
               disabled={(page + 1) * pageSize >= total}
               onClick={() => onPage(page + 1)}
+              aria-label="Próxima página"
             >
-              Próxima
+              <ChevronRight className="h-4 w-4" />
             </Button>
           </div>
         </div>
@@ -712,6 +777,19 @@ export function TabelaPaginada({
       )}
     </div>
   );
+}
+
+/** Números de página a mostrar (−1 = reticências). */
+function paginas(atual: number, total: number): number[] {
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i);
+  const s = new Set([0, total - 1, atual - 1, atual, atual + 1]);
+  const l = [...s].filter((p) => p >= 0 && p < total).sort((a, b) => a - b);
+  const out: number[] = [];
+  l.forEach((p, i) => {
+    if (i && p - l[i - 1]! > 1) out.push(-1);
+    out.push(p);
+  });
+  return out;
 }
 
 /** Estado de ordenação + página para TabelaPaginada. */
@@ -769,17 +847,17 @@ export function Abas<T extends string>({
   onChange: (k: T) => void;
 }) {
   return (
-    <div className="inline-flex flex-wrap gap-1 rounded-full border bg-card p-1">
+    <div className="inline-flex flex-wrap gap-0.5 rounded-lg border bg-muted/60 p-0.5">
       {abas.map((a) => (
         <button
           key={a.key}
           type="button"
           onClick={() => onChange(a.key)}
           className={
-            "rounded-full px-3 py-1 text-xs font-semibold transition-colors " +
+            "rounded-md px-3 py-1.5 text-xs font-medium transition-colors " +
             (valor === a.key
-              ? "bg-primary text-primary-foreground"
-              : "text-muted-foreground hover:bg-secondary")
+              ? "bg-card text-foreground shadow-sm ring-1 ring-black/5"
+              : "text-muted-foreground hover:text-foreground")
           }
         >
           {a.label}
@@ -790,3 +868,63 @@ export function Abas<T extends string>({
 }
 
 export { Cell };
+
+/**
+ * "Dados do WK de 10/12 às 15:13 · Atualizar": os dados ficam guardados no navegador
+ * e só são lidos de novo do WK quando o usuário clica em Atualizar.
+ */
+export function DadosWk({
+  lidoEm,
+  onAtualizar,
+  atualizando,
+  progresso,
+}: {
+  lidoEm?: string | null | undefined;
+  onAtualizar: () => void;
+  atualizando?: boolean | undefined;
+  progresso?: string | undefined;
+}) {
+  const d = lidoEm ? new Date(lidoEm) : null;
+  const quando =
+    d && !Number.isNaN(d.getTime())
+      ? `${d.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })} às ${d.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`
+      : "";
+  const horas = d ? (Date.now() - d.getTime()) / 3_600_000 : 0;
+  return (
+    <div className="inline-flex h-9 items-center overflow-hidden rounded-md border bg-card text-xs shadow-[0_1px_2px_rgba(16,32,21,0.04)]">
+      <span
+        className="flex items-center gap-1.5 px-3 text-muted-foreground"
+        title="Os dados lidos do WK ficam guardados neste navegador. Clique em Atualizar para ler de novo."
+      >
+        <Database className={"h-3.5 w-3.5 " + (horas > 24 ? "text-[#C77C0E]" : "")} />
+        {atualizando
+          ? `Lendo o WK…${progresso ? ` (${progresso})` : ""}`
+          : quando
+            ? `Dados de ${quando}`
+            : "Sem dados"}
+      </span>
+      <button
+        type="button"
+        onClick={onAtualizar}
+        disabled={atualizando}
+        className="flex h-full items-center gap-1.5 border-l px-3 font-medium text-primary transition-colors hover:bg-secondary disabled:opacity-60"
+      >
+        <RefreshCw className={"h-3.5 w-3.5 " + (atualizando ? "animate-spin" : "")} />
+        Atualizar
+      </button>
+    </div>
+  );
+}
+
+/** Aviso técnico (ex.: rotas do WK sem permissão): só para administradores, recolhido. */
+export function AvisoTecnico({ titulo, children }: { titulo: string; children: ReactNode }) {
+  return (
+    <details className="group rounded-lg border border-[#F3D9AE] bg-[#FDF8EE] px-4 py-2 text-xs text-[#8A5300]">
+      <summary className="cursor-pointer list-none font-medium marker:hidden">
+        <span className="mr-1 inline-block transition-transform group-open:rotate-90">›</span>
+        {titulo}
+      </summary>
+      <div className="mt-2">{children}</div>
+    </details>
+  );
+}

@@ -1,4 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { Link, createFileRoute } from "@tanstack/react-router";
+import { ClipboardList } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { PageGuard } from "@/components/page-guard";
 import { PageHeader, Painel, Vazio } from "@/components/painel";
 
@@ -18,7 +20,18 @@ function Pagina() {
           title="Pedidos em aberto"
           subtitle="Pedido, cliente, produto, unidade, quantidade solicitada, faturada, saldo a faturar, situação e datas"
         >
-          <Vazio>Aguardando a definição da rota da API do WK (pauta técnica, item 3).</Vazio>
+          <Vazio>
+            <span className="max-w-md text-center">
+              Esta visão ainda está em construção. Enquanto isso, os pedidos com saldo a faturar
+              estão em <b>Pedidos → Em aberto</b>.
+            </span>
+            <Button asChild size="sm" className="mt-1 gap-1.5">
+              <Link to="/pedidos">
+                <ClipboardList className="h-4 w-4" />
+                Abrir Pedidos
+              </Link>
+            </Button>
+          </Vazio>
         </Painel>
       </div>
     </PageGuard>

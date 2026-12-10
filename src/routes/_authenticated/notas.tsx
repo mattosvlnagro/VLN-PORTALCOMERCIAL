@@ -3,11 +3,13 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { jaNoCache } from "@/lib/cache-navegador";
 import { useMemo, useRef, useState } from "react";
 import { useEstadoSalvo } from "@/lib/estado-salvo";
-import { PageGuard } from "@/components/page-guard";
+import { PageGuard, useAccess } from "@/components/page-guard";
 import {
   Abas,
   Kpi,
   KpiGrid,
+  AvisoTecnico,
+  DadosWk,
   PageHeader,
   Painel,
   Selo,
@@ -20,7 +22,7 @@ import {
 } from "@/components/painel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { mesesDoPeriodo } from "@/lib/periodo";
+import { emParalelo, mesesDoPeriodo } from "@/lib/periodo";
 import {
   listarNotasWk,
   notasDevolvidasWk,
@@ -81,6 +83,7 @@ const SELECT =
   "h-9 rounded-md border bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 
 function Pagina() {
+  const { access } = useAccess();
   // período e abas ficam guardados ao trocar de página (e os dados lidos ficam no cache por 1 hora)
   const [periodo, setPeriodo] = useEstadoSalvo<[string, string]>("periodo", () =>
     ATALHOS[0]!.periodo(),
@@ -107,12 +110,17 @@ function Pagina() {
       const atualizar = atualizarAgora.current;
       atualizarAgora.current = false;
       let lidoEm = "";
-      for (const [i, [a, b]] of meses.entries()) {
-        setProgresso(meses.length > 1 ? `mês ${i + 1} de ${meses.length}` : "");
-        const r = await listarNotasWk({ data: { inicio: a, fim: b, atualizar } });
+      // 2 meses por vez: mais rápido sem sobrecarregar o WK
+      const respostas = await emParalelo(
+        meses,
+        ([a, b]) => listarNotasWk({ data: { inicio: a, fim: b, atualizar } }),
+        2,
+        (feitos, total) => setProgresso(total > 1 ? `${feitos} de ${total} meses` : ""),
+      );
+      for (const r of respostas) {
         for (const x of r.notas) lista.set(x.id, x);
         r.avisos.forEach((v) => avisos.add(v));
-        lidoEm = r.lidoEm;
+        if (r.lidoEm > lidoEm) lidoEm = r.lidoEm;
       }
       setProgresso("");
       return { notas: [...lista.values()], avisos: [...avisos], lidoEm };
@@ -183,7 +191,7 @@ function Pagina() {
   const [aberta, setAberta] = useState<NotaLinha | null>(null);
 
   const [grupo, setGrupo] = useEstadoSalvo<GrupoNota>("grupo", "produtivas");
-  const lidas = q.data?.notas ?? [];
+  const lidas = useMemo(() => q.data?.notas ?? [], [q.data]);
   const contagemGrupo = useMemo(() => {
     const c: Record<string, number> = {};
     for (const n of lidas) c[n.grupo] = (c[n.grupo] ?? 0) + 1;
@@ -357,7 +365,7 @@ function Pagina() {
             .toLowerCase()
             .includes(b)),
     );
-  }, [todas, filtro]);
+  }, [todas, filtro, grupo]);
 
   const validas = filtradas.filter((n) => !n.cancelada);
   const soma = (l: NotaLinha[]) => l.reduce((s, n) => s + (n.valorTotal || 0), 0);
@@ -543,23 +551,18 @@ function Pagina() {
       <div className="space-y-4">
         <PageHeader
           title="Notas Fiscais"
-          subtitle={
-            q.data
-              ? `Todas as notas do WK · lido às ${new Date(q.data.lidoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`
-              : "Todas as notas fiscais, lidas direto do WK Radar"
-          }
+          subtitle="Todas as notas fiscais do WK Radar: vendas, devoluções, bonificações e remessas"
           right={
             <div className="flex gap-2">
-              <Button
-                variant="outline"
-                onClick={() => {
+              <DadosWk
+                lidoEm={q.data?.lidoEm}
+                atualizando={q.isFetching}
+                progresso={progresso}
+                onAtualizar={() => {
                   atualizarAgora.current = true;
                   void q.refetch();
                 }}
-                disabled={q.isFetching}
-              >
-                {q.isFetching ? `Lendo o WK…${progresso ? ` (${progresso})` : ""}` : "Atualizar"}
-              </Button>
+              />
               <Button variant="outline" onClick={exportarCsv} disabled={!ordenadas.length}>
                 Exportar CSV
               </Button>
@@ -625,12 +628,12 @@ function Pagina() {
           </div>
         ) : null}
 
-        {q.data?.avisos.length ? (
-          <div className="rounded-xl border border-[#F3D9AE] bg-[#FDF0DD] px-4 py-3 text-sm text-[#8A5300]">
+        {access?.isAdmin && q.data?.avisos.length ? (
+          <AvisoTecnico titulo="Algumas rotas de cadastro do WK estão sem permissão (só administradores veem este aviso)">
             O usuário de sistema do WK ainda não tem permissão nestas rotas, por isso alguns nomes
             (cliente, representante, transportadora ou natureza) aparecem vazios:{" "}
-            <span className="font-mono text-xs">{q.data.avisos.join(", ")}</span>
-          </div>
+            <span className="font-mono">{q.data.avisos.join(", ")}</span>
+          </AvisoTecnico>
         ) : null}
 
         <Abas<GrupoNota>

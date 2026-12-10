@@ -8,9 +8,9 @@ export const getRouter = () => {
   const queryClient = new QueryClient({
     defaultOptions: {
       queries: {
-        // período fechado: 12 h sem ler de novo; mês em aberto: 30 min ("Atualizar" força)
+        // dados do WK: guardados até clicar em "Atualizar"; Supabase: 30 min / 12 h
         staleTime: (q) => staleTimePadrao(q.queryKey),
-        gcTime: 12 * 60 * 60 * 1000, // guarda por 12 h mesmo fora da página
+        gcTime: Infinity, // não descarta ao sair da página
         refetchOnWindowFocus: false,
         refetchOnReconnect: false,
       },

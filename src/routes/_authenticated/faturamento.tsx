@@ -3,12 +3,14 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { jaNoCache } from "@/lib/cache-navegador";
 import { useMemo, useRef, useState } from "react";
 import { useEstadoSalvo } from "@/lib/estado-salvo";
-import { PageGuard } from "@/components/page-guard";
+import { PageGuard, useAccess } from "@/components/page-guard";
 import {
   Abas,
   Carregando,
   Kpi,
   KpiGrid,
+  AvisoTecnico,
+  DadosWk,
   PageHeader,
   Painel,
   Selo,
@@ -30,7 +32,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { mesesDoPeriodo } from "@/lib/periodo";
+import { emParalelo, mesesDoPeriodo } from "@/lib/periodo";
 import {
   faturamentoMesWk,
   type DevolucaoVenda,
@@ -206,27 +208,29 @@ async function lerFaturamento(
     ),
     ...mesesDev.map((m) => ({ m, venda: false, parte: null as [string, string] | null })),
   ];
-  const totalVenda = todos.filter((t) => t.venda).length;
   const vendas = new Map<string, VendaLinha>();
   const bonificacoes = new Map<string, VendaLinha>();
   const devolucoes = new Map<string, DevolucaoVenda>();
   const avisos = new Set<string>();
   let lidoEm = "";
-  for (const [i, { m, venda, parte }] of todos.entries()) {
-    onProgresso(
-      venda
-        ? `parte ${i + 1} de ${totalVenda}`
-        : `devoluções ${i + 1 - totalVenda} de ${mesesDev.length}`,
-    );
-    const r = await faturamentoMesWk({
-      data: { inicio: m[0], fim: m[1], atualizar, ...(parte ? { parte } : {}) },
-    });
+  // 2 partes por vez: mais rápido sem sobrecarregar o WK
+  const respostas = await emParalelo(
+    todos,
+    ({ m, parte }) =>
+      faturamentoMesWk({
+        data: { inicio: m[0], fim: m[1], atualizar, ...(parte ? { parte } : {}) },
+      }),
+    2,
+    (feitos, total) => onProgresso(`${feitos} de ${total} partes`),
+  );
+  respostas.forEach((r, i) => {
+    const venda = todos[i]!.venda;
     if (venda) for (const x of r.vendas) vendas.set(x.id, x);
     if (venda) for (const x of r.bonificacoes) bonificacoes.set(x.id, x);
     for (const d of r.devolucoes) devolucoes.set(d.id, d);
     r.avisos.forEach((v) => avisos.add(v));
-    if (venda) lidoEm = r.lidoEm;
-  }
+    if (venda && r.lidoEm > lidoEm) lidoEm = r.lidoEm;
+  });
   onProgresso("");
   return {
     linhas: calcular([...vendas.values()], [...devolucoes.values()]),
@@ -243,6 +247,7 @@ const SELECT =
   "h-9 rounded-md border bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 
 function Pagina() {
+  const { access } = useAccess();
   const [periodo, setPeriodo] = useEstadoSalvo<[string, string]>("periodo", () =>
     ATALHOS[0]!.periodo(),
   );
@@ -342,7 +347,7 @@ function Pagina() {
   };
 
   const [aba, setAba] = useEstadoSalvo<GrupoAba>("grupo", "todos");
-  const lidas = q.data?.linhas ?? [];
+  const lidas = useMemo(() => q.data?.linhas ?? [], [q.data]);
   const contagem = useMemo(() => {
     const c: Record<string, number> = { todos: lidas.length };
     for (const l of lidas) c[l.grupo] = (c[l.grupo] ?? 0) + 1;
@@ -548,23 +553,18 @@ function Pagina() {
       <div className="space-y-4">
         <PageHeader
           title="Faturamento"
-          subtitle={
-            q.data
-              ? `Vendas por item de nota fiscal · lido às ${new Date(q.data.lidoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`
-              : "Vendas por item de nota fiscal, lidas direto do WK Radar"
-          }
+          subtitle="Vendas por item de nota fiscal, lidas do WK Radar"
           right={
             <div className="flex gap-2">
-              <Button
-                variant="outline"
-                onClick={() => {
+              <DadosWk
+                lidoEm={q.data?.lidoEm}
+                atualizando={q.isFetching}
+                progresso={progresso}
+                onAtualizar={() => {
                   atualizarAgora.current = true;
                   void q.refetch();
                 }}
-                disabled={q.isFetching}
-              >
-                {q.isFetching ? `Lendo o WK…${progresso ? ` (${progresso})` : ""}` : "Atualizar"}
-              </Button>
+              />
               <Button variant="outline" onClick={exportarCsv} disabled={!ordenadas.length}>
                 Exportar CSV
               </Button>
@@ -639,11 +639,11 @@ function Pagina() {
             Não foi possível ler o faturamento do WK: {erro}
           </div>
         ) : null}
-        {q.data?.avisos.length ? (
-          <div className="rounded-xl border border-[#F3D9AE] bg-[#FDF0DD] px-4 py-3 text-sm text-[#8A5300]">
+        {access?.isAdmin && q.data?.avisos.length ? (
+          <AvisoTecnico titulo="Algumas rotas de cadastro do WK estão sem permissão (só administradores veem este aviso)">
             Algumas rotas do WK ainda estão sem permissão; os nomes vêm dos de-paras:{" "}
-            <span className="font-mono text-xs">{q.data.avisos.join(", ")}</span>
-          </div>
+            <span className="font-mono">{q.data.avisos.join(", ")}</span>
+          </AvisoTecnico>
         ) : null}
 
         <Abas<GrupoAba>
@@ -690,7 +690,6 @@ function Pagina() {
             value={v(`${brl2(tot.pm)}/t`)}
             hint="receita líquida ÷ toneladas"
           />
-          <Kpi label="Frete" value="—" hint="entra com os CT-e (próxima etapa)" />
           <Kpi
             label="Comissão"
             value={v(brlCurto(tot.com))}

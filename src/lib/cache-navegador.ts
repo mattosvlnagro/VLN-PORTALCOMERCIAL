@@ -9,7 +9,8 @@ import { periodoFechado } from "./cache-ttl";
 const BANCO = "portal-wk-cache";
 const LOJA = "consultas";
 const VERSAO = 1; // mude para descartar caches antigos depois de mudanças nos dados
-const MAX_IDADE = 12 * 60 * 60 * 1000;
+// dados do WK ficam guardados até o usuário clicar em "Atualizar" (limite de segurança: 30 dias)
+const MAX_IDADE = 30 * 24 * 60 * 60 * 1000;
 
 /** Só os dados do WK (não guarda acessos nem status). */
 const GUARDAR = new Set([
@@ -118,12 +119,17 @@ export async function ligarCacheNavegador(qc: QueryClient, usuario: string): Pro
   };
 }
 
-/** staleTime padrão: períodos já fechados ficam 12 h sem ler de novo; os demais, 30 min. */
+/** Consultas ao WK: guardadas até clicar em "Atualizar" (não releem sozinhas). */
+export const ehDadoWk = (queryKey: readonly unknown[]) => GUARDAR.has(String(queryKey[0]));
+
+/**
+ * staleTime padrão:
+ *  - dados do WK: não vencem (só relê ao clicar em "Atualizar" ou trocar o período);
+ *  - demais (Supabase): período fechado 12 h, em aberto 30 min.
+ */
 export function staleTimePadrao(queryKey: readonly unknown[]): number {
+  if (ehDadoWk(queryKey)) return Infinity;
   const fim = typeof queryKey[2] === "string" ? queryKey[2] : null;
-  const chave = String(queryKey[0]);
-  // pedidos mudam de situação depois do mês: sempre 30 min
-  if (chave === "pedidos-wk" || chave === "notas-do-pedido") return 30 * 60 * 1000;
   return (periodoFechado(fim) ? 12 * 60 : 30) * 60 * 1000;
 }
 

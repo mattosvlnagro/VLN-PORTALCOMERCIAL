@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { jaNoCache } from "@/lib/cache-navegador";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { Map as MapIcon } from "lucide-react";
+import { Layers, Map as MapIcon } from "lucide-react";
 import { useEstadoSalvo } from "@/lib/estado-salvo";
 import { PageGuard, useAccess } from "@/components/page-guard";
 import {
@@ -10,6 +10,8 @@ import {
   Carregando,
   Kpi,
   KpiGrid,
+  AvisoTecnico,
+  DadosWk,
   PageHeader,
   Painel,
   Selo,
@@ -23,7 +25,7 @@ import {
 } from "@/components/painel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { mesesDoPeriodo } from "@/lib/periodo";
+import { emParalelo, mesesDoPeriodo } from "@/lib/periodo";
 import { listarPedidosWk, notasDoPedidoWk, type NotaDoPedido } from "@/lib/pedidos.functions";
 import { reservasOrdens } from "@/lib/ordens.functions";
 import { ArquivoNfLink, CampoDetalhe, DetalheWk } from "@/components/detalhe-wk";
@@ -37,6 +39,16 @@ import {
   type Remessa,
 } from "@/lib/remessa.functions";
 import { listarChamados, marcarChamados, type AlvoChamado } from "@/lib/chamados.functions";
+import {
+  REGIOES,
+  REGRAS_PADRAO,
+  indiceRegras,
+  paletizar,
+  regiaoDaUf,
+  resumoPallets,
+} from "@/lib/paletizacao";
+import { listarRegrasPallet } from "@/lib/paletizacao.functions";
+import { RegrasPaletizacao } from "@/components/regras-paletizacao";
 
 export const Route = createFileRoute("/_authenticated/pedidos")({
   component: Pagina,
@@ -120,6 +132,15 @@ function quantidades(p: PedidoLinha, l: Linha): PedidoTela {
 
 type Aba = "todos" | "abertos" | "atrasados" | "faturados" | "cancelados";
 
+/** "GORDURA VEGETAL;PALMA PURIPALMA;BALDE 14,5KG" → "PALMA PURIPALMA · BALDE 14,5KG" */
+const resumoCurto = (produto: string) => {
+  const p = produto
+    .split(";")
+    .map((x) => x.trim())
+    .filter(Boolean);
+  return p.length > 1 ? p.slice(1).join(" · ") : produto;
+};
+
 const SELECT =
   "h-9 rounded-md border bg-background px-2 text-sm focus:outline-none focus:ring-2 focus:ring-ring";
 
@@ -161,12 +182,17 @@ function Pagina() {
       const atualizar = atualizarAgora.current;
       atualizarAgora.current = false;
       let lidoEm = "";
-      for (const [i, [a, b]] of meses.entries()) {
-        setProgresso(meses.length > 1 ? `mês ${i + 1} de ${meses.length}` : "");
-        const r = await listarPedidosWk({ data: { inicio: a, fim: b, atualizar } });
+      // 2 meses por vez: mais rápido sem sobrecarregar o WK
+      const respostas = await emParalelo(
+        meses,
+        ([a, b]) => listarPedidosWk({ data: { inicio: a, fim: b, atualizar } }),
+        2,
+        (feitos, total) => setProgresso(total > 1 ? `${feitos} de ${total} meses` : ""),
+      );
+      for (const r of respostas) {
         for (const x of r.pedidos) lista.set(x.id, x);
         r.avisos.forEach((v) => avisos.add(v));
-        lidoEm = r.lidoEm;
+        if (r.lidoEm > lidoEm) lidoEm = r.lidoEm;
       }
       setProgresso("");
       return { pedidos: [...lista.values()], avisos: [...avisos], lidoEm };
@@ -178,6 +204,7 @@ function Pagina() {
   const [aba, setAba] = useEstadoSalvo<Aba>("aba", "todos");
   const [situacao, setSituacao] = useState("");
   const [busca, setBusca] = useState("");
+  const [regiao, setRegiao] = useState("");
   const [uf, setUf] = useState("");
   const [municipio, setMunicipio] = useState("");
   const [representante, setRepresentante] = useState("");
@@ -211,6 +238,16 @@ function Pagina() {
     retry: false,
   });
   const chamados = useMemo(() => chamadosQ.data ?? {}, [chamadosQ.data]);
+  // regras de paletização das gorduras (Supabase; padrão enquanto a tabela não existe)
+  const regrasQ = useQuery({
+    queryKey: ["regras-paletizacao"],
+    queryFn: () => listarRegrasPallet(),
+    staleTime: 5 * 60_000,
+    retry: false,
+  });
+  const regras = useMemo(() => regrasQ.data?.regras ?? REGRAS_PADRAO, [regrasQ.data]);
+  const buscaRegra = useMemo(() => indiceRegras(regras), [regras]);
+  const [verRegras, setVerRegras] = useState(false);
   const marcarNoMapa = useCallback(
     async (alvos: AlvoChamado[], marcar: boolean) => {
       if (!alvos.length) return;
@@ -241,14 +278,32 @@ function Pagina() {
           const ordensReserva = [
             ...new Set(itens.flatMap((i) => reservas.data?.[`${p.id}|${i.item}`]?.ordens ?? [])),
           ];
+          // pallets do saldo a faturar das gorduras (cada produto pela sua regra)
+          const pal = resumoPallets(
+            itens
+              .filter((i) => i.categoria === "Gordura")
+              .map((i) => ({
+                produtoCodigo: i.produtoCodigo,
+                produto: i.produto,
+                unidade: i.unidade,
+                quantidade: i.pendente,
+              })),
+            buscaRegra,
+          );
           return {
             ...t,
             qReservada,
             qDisponivel: Math.max(0, t.qPendente - qReservada),
             ordensReserva: ordensReserva.map((n) => `#${n}`).join(", "),
+            regiao: regiaoDaUf(p.uf),
+            pallets: pal.cheios,
+            palletsFracao: pal.fracao,
+            palletsDetalhe: pal.detalhe.join("\n"),
+            sobraPallet: pal.sobras,
+            semRegraPallet: pal.semRegra,
           };
         }),
-    [lidos, linha, reservas.data],
+    [lidos, linha, reservas.data, buscaRegra],
   );
   const situacoes = useMemo(
     () => [...new Set(todos.map((p) => p.situacao).filter(Boolean))].sort(),
@@ -259,13 +314,13 @@ function Pagina() {
     const u = (l: string[]) =>
       [...new Set(l.filter(Boolean))].sort((a, b) => a.localeCompare(b, "pt-BR"));
     return {
-      uf: u(todos.map((p) => p.uf)),
+      uf: u(todos.filter((p) => !regiao || p.regiao === regiao).map((p) => p.uf)),
       // municípios da UF escolhida (ou de todas)
       municipio: u(todos.filter((p) => !uf || p.uf === uf).map((p) => p.municipio)),
       representante: u(todos.flatMap((p) => p.representante.split(", "))),
       cliente: u(todos.map((p) => p.cliente)),
     };
-  }, [todos, uf]);
+  }, [todos, uf, regiao]);
 
   // data de entrega do pedido; sem ela, vale a de algum item dentro do período
   const naEntrega = useCallback(
@@ -290,6 +345,7 @@ function Pagina() {
           (aba === "faturados" && (p.situacao === "Faturado" || p.situacao === "Atendido")) ||
           (aba === "cancelados" && p.situacao === "Cancelado")) &&
         (!situacao || p.situacao === situacao) &&
+        (!regiao || p.regiao === regiao) &&
         (!uf || p.uf === uf) &&
         (!municipio || p.municipio === municipio) &&
         (!representante || p.representante.split(", ").includes(representante)) &&
@@ -312,7 +368,19 @@ function Pagina() {
             .toLowerCase()
             .includes(b)),
     );
-  }, [todos, aba, situacao, busca, uf, municipio, representante, cliente, remessas, naEntrega]);
+  }, [
+    todos,
+    aba,
+    situacao,
+    busca,
+    regiao,
+    uf,
+    municipio,
+    representante,
+    cliente,
+    remessas,
+    naEntrega,
+  ]);
 
   // mapa: saldo a entregar de todas as linhas, respeitando UF, município, representante, cliente e busca
   const paraMapa = useMemo(() => {
@@ -322,6 +390,7 @@ function Pagina() {
         (p) =>
           p.aberto &&
           p.situacao !== "Cancelado" &&
+          (!regiao || regiaoDaUf(p.uf) === regiao) &&
           (!uf || p.uf === uf) &&
           (!municipio || p.municipio === municipio) &&
           (!representante || p.representante.split(", ").includes(representante)) &&
@@ -356,7 +425,7 @@ function Pagina() {
           remessaDe: p.cliente,
         };
       });
-  }, [lidos, busca, uf, municipio, representante, cliente, remessas, naEntrega]);
+  }, [lidos, busca, regiao, uf, municipio, representante, cliente, remessas, naEntrega]);
   const [verMapa, setVerMapa] = useState(false);
   const fecharMapa = useCallback(() => setVerMapa(false), []);
 
@@ -371,6 +440,8 @@ function Pagina() {
     qPedida: validos.reduce((s, p) => s + p.qPedida, 0),
     qFaturada: validos.reduce((s, p) => s + p.qFaturada, 0),
     qPendente: validos.reduce((s, p) => s + p.qPendente, 0),
+    pallets: validos.reduce((s, p) => s + p.pallets, 0),
+    comSobra: validos.filter((p) => p.sobraPallet.length).length,
     porUnidade: (() => {
       const m = new Map<string, number>();
       for (const p of validos)
@@ -458,6 +529,7 @@ function Pagina() {
     },
     { key: "municipio", label: "Município", sort: true },
     { key: "uf", label: "UF", sort: true },
+    { key: "regiao", label: "Região", sort: true, render: (r) => String(r["regiao"] || "—") },
     { key: "representante", label: "Representante", sort: true },
     ...(linha !== "Todos"
       ? []
@@ -540,6 +612,50 @@ function Pagina() {
             render: (r) => (linha === "Gordura" ? n0(r["qDisponivel"]) : n2(r["qDisponivel"])),
           },
         ] as Coluna[])),
+    ...(linha === "Granel"
+      ? []
+      : ([
+          {
+            key: "pallets",
+            label: "Pallets (a faturar)",
+            sort: true,
+            align: "right",
+            render: (r) => {
+              const p = r as unknown as (typeof todos)[number];
+              if (!p.palletsFracao && !p.semRegraPallet.length) return "—";
+              return (
+                <span title={p.palletsDetalhe || undefined} className="font-semibold">
+                  {n0(p.pallets)}
+                </span>
+              );
+            },
+          },
+          {
+            key: "sobraPallet",
+            label: "Sobra (não fecha pallet)",
+            className: "min-w-[220px]",
+            render: (r) => {
+              const p = r as unknown as (typeof todos)[number];
+              if (!p.sobraPallet.length && !p.semRegraPallet.length) return "—";
+              return (
+                <div className="space-y-0.5 text-xs">
+                  {p.sobraPallet.map((s) => (
+                    <div key={s.produto} title={`${s.produto} · ${s.porPallet} por pallet`}>
+                      <span className="font-medium text-[#B45309]">Não fecha pallet:</span>{" "}
+                      {n0(s.sobra)} {s.unidade} · faltam {n0(s.faltam)}
+                      <span className="text-muted-foreground"> ({resumoCurto(s.produto)})</span>
+                    </div>
+                  ))}
+                  {p.semRegraPallet.map((s) => (
+                    <div key={s} className="text-muted-foreground" title={s}>
+                      Sem regra de paletização: {resumoCurto(s)}
+                    </div>
+                  ))}
+                </div>
+              );
+            },
+          },
+        ] as Coluna[])),
     {
       key: "valorTotal",
       label: "Valor total",
@@ -575,6 +691,7 @@ function Pagina() {
       "CNPJ/CPF",
       "Município",
       "UF",
+      "Região",
       "Remessa para",
       "Representante",
       "Ordem de compra",
@@ -590,6 +707,10 @@ function Pagina() {
       "Vlr total item",
       "Vlr a faturar",
       "Situação item",
+      "Qtd/pallet",
+      "Pallets (pendente)",
+      "Sobra (não fecha pallet)",
+      "Faltam p/ fechar pallet",
     ];
     const num = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 4 });
     const linhas = ordenados.flatMap((p) =>
@@ -607,6 +728,7 @@ function Pagina() {
         p.cnpj,
         p.municipio,
         p.uf,
+        p.regiao,
         remessas[p.id]
           ? `${remessas[p.id]!.destinatarioNome} (${[remessas[p.id]!.destinatarioMunicipio, remessas[p.id]!.destinatarioUf].filter(Boolean).join("/")})`
           : "",
@@ -624,6 +746,18 @@ function Pagina() {
         i ? num(i.valorTotal) : "",
         i ? num(i.valorPendente) : "",
         i?.situacao ?? "",
+        ...(() => {
+          const rg =
+            i && i.categoria === "Gordura" ? buscaRegra(i.produtoCodigo, i.produto) : undefined;
+          if (!i || !rg) return ["", "", "", ""];
+          const pl = paletizar(i.pendente, rg.qtdPallet);
+          return [
+            rg.qtdPallet,
+            pl.cheios,
+            pl.sobra ? num(pl.sobra) : "",
+            pl.sobra ? num(pl.faltam) : "",
+          ];
+        })(),
       ]),
     );
     const csv = [cab, ...linhas]
@@ -644,23 +778,18 @@ function Pagina() {
       <div className="space-y-4">
         <PageHeader
           title="Pedidos"
-          subtitle={
-            q.data
-              ? `Pedidos de venda do WK · lido às ${new Date(q.data.lidoEm).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`
-              : "Pedidos de venda, lidos direto do WK Radar"
-          }
+          subtitle="Pedidos de venda do WK Radar: saldos, entregas, paletização e mapa"
           right={
             <div className="flex gap-2">
-              <Button
-                variant="outline"
-                onClick={() => {
+              <DadosWk
+                lidoEm={q.data?.lidoEm}
+                atualizando={q.isFetching}
+                progresso={progresso}
+                onAtualizar={() => {
                   atualizarAgora.current = true;
                   void q.refetch();
                 }}
-                disabled={q.isFetching}
-              >
-                {q.isFetching ? `Lendo o WK…${progresso ? ` (${progresso})` : ""}` : "Atualizar"}
-              </Button>
+              />
               <Button variant="outline" onClick={exportarCsv} disabled={!ordenados.length}>
                 Exportar CSV
               </Button>
@@ -725,12 +854,12 @@ function Pagina() {
             Não foi possível ler os pedidos do WK: {erro}
           </div>
         ) : null}
-        {q.data?.avisos.length ? (
-          <div className="rounded-xl border border-[#F3D9AE] bg-[#FDF0DD] px-4 py-3 text-sm text-[#8A5300]">
+        {access?.isAdmin && q.data?.avisos.length ? (
+          <AvisoTecnico titulo="Algumas rotas de cadastro do WK estão sem permissão (só administradores veem este aviso)">
             O usuário de sistema do WK ainda não tem permissão nestas rotas de cadastro, por isso
             alguns nomes aparecem como código (o nome do cliente vem do histórico das notas):{" "}
-            <span className="font-mono text-xs">{q.data.avisos.join(", ")}</span>
-          </div>
+            <span className="font-mono">{q.data.avisos.join(", ")}</span>
+          </AvisoTecnico>
         ) : null}
 
         <div className="flex flex-wrap items-center gap-2">
@@ -747,9 +876,13 @@ function Pagina() {
               setSort("emissao");
             }}
           />
+          <Button variant="outline" className="ml-auto gap-2" onClick={() => setVerRegras(true)}>
+            <Layers className="h-4 w-4" />
+            Regras de paletização
+          </Button>
           <Button
             variant="outline"
-            className="ml-auto gap-2"
+            className="gap-2"
             disabled={q.isLoading}
             onClick={() => setVerMapa(true)}
           >
@@ -768,8 +901,23 @@ function Pagina() {
             chamados={chamados}
             podeMarcar={podeEditarRemessa || Boolean(access?.editPages.includes("wk_programacao"))}
             onMarcar={marcarNoMapa}
+            regras={regras}
           />
         ) : null}
+        <RegrasPaletizacao
+          aberto={verRegras}
+          onFechar={() => setVerRegras(false)}
+          regras={regras}
+          origem={regrasQ.data?.origem ?? "padrao"}
+          podeEditar={podeEditarRemessa}
+          erroLeitura={
+            regrasQ.error instanceof Error
+              ? regrasQ.error.message
+              : regrasQ.error
+                ? String(regrasQ.error)
+                : undefined
+          }
+        />
 
         <KpiGrid>
           <Kpi label="Pedidos" value={carregandoKpi ?? n0(kpi.pedidos)} hint="no filtro" />
@@ -795,7 +943,9 @@ function Pagina() {
                 value={carregandoKpi ?? n0(kpi.qPendente)}
                 tone="bom"
                 hint={
-                  linha === "Gordura" ? kpi.porUnidade || "—" : `faturado ${n0(kpi.qFaturada)} t`
+                  linha === "Gordura"
+                    ? `${kpi.porUnidade || "—"} · ${n0(kpi.pallets)} pallets fechados${kpi.comSobra ? ` · ${kpi.comSobra} pedido(s) com sobra` : ""}`
+                    : `faturado ${n0(kpi.qFaturada)} t`
                 }
               />
             </>
@@ -848,6 +998,23 @@ function Pagina() {
             >
               <option value="">Todas as situações</option>
               {situacoes.map((o) => (
+                <option key={o}>{o}</option>
+              ))}
+            </select>
+            <select
+              className={SELECT}
+              value={regiao}
+              onChange={(e) => {
+                setRegiao(e.target.value);
+                if (e.target.value && uf && regiaoDaUf(uf) !== e.target.value) {
+                  setUf("");
+                  setMunicipio("");
+                }
+                setPage(0);
+              }}
+            >
+              <option value="">Todas as regiões</option>
+              {REGIOES.map((o) => (
                 <option key={o}>{o}</option>
               ))}
             </select>
@@ -933,7 +1100,8 @@ function Pagina() {
                 }}
               />
             </label>
-            {uf ||
+            {regiao ||
+            uf ||
             municipio ||
             representante ||
             cliente ||
@@ -944,6 +1112,7 @@ function Pagina() {
               <Button
                 variant="ghost"
                 onClick={() => {
+                  setRegiao("");
                   setUf("");
                   setMunicipio("");
                   setRepresentante("");
