@@ -1,7 +1,8 @@
 import { useQuery } from "@tanstack/react-query";
-import type { ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
+import { useNavigate } from "@tanstack/react-router";
 import { getMyAccess, type AccessInfo } from "@/lib/access.functions";
-import { PAGE_KEYS, type PageKey } from "@/lib/pages";
+import { PAGE_KEYS, PAGE_PATHS, type PageKey } from "@/lib/pages";
 import { SEM_LOGIN_CLIENTE } from "@/lib/modo";
 
 // Modo sem login (só local): acesso de administrador a tudo.
@@ -29,6 +30,14 @@ export function useAccess(): {
 
 export function PageGuard({ page, children }: { page: PageKey | "acessos"; children: ReactNode }) {
   const { access, isLoading } = useAccess();
+  const navigate = useNavigate();
+  // sem acesso a esta página mas com outra liberada (ex.: perfil Balança): vai para a primeira liberada
+  const primeira = access?.pages.includes(page)
+    ? undefined
+    : PAGE_KEYS.find((p) => access?.pages.includes(p));
+  useEffect(() => {
+    if (!isLoading && primeira) void navigate({ to: PAGE_PATHS[primeira], replace: true });
+  }, [isLoading, primeira, navigate]);
   if (isLoading) {
     return (
       <div className="flex min-h-[50vh] items-center justify-center text-sm text-muted-foreground">

@@ -1,0 +1,614 @@
+/**
+ * Cadência: veículos de carga e descarga no pátio (substitui a planilha de controle).
+ * Gravado só no Supabase (cadencia_veiculos / cadencia_historico) — nada vai para o WK.
+ * Um veículo pode ter várias Ordens de carregamento (ordens_transporte.veiculo_id).
+ * Permissões pelo próprio Supabase (RLS): ver = página Cadência, gravar = editar a Cadência.
+ * A página pública (sem login) só lê, pelo servidor, com um link (token) criado pelo administrador.
+ */
+import { createServerFn } from "@tanstack/react-start";
+import type { SupabaseClient } from "@supabase/supabase-js";
+import type { Ordem } from "./ordens.functions";
+import type { RegraPallet } from "./paletizacao";
+import { PLACA_OK, formatarPlaca } from "./cadencia-ui";
+
+/** CHECKIN (chegou) → PATIO (tem ordem) → EMBARQUE (carregando) → AGUARDANDO_PEDIDO → FINALIZADO */
+export const STATUS_CADENCIA = [
+  "CHECKIN",
+  "PATIO",
+  "EMBARQUE",
+  "AGUARDANDO_PEDIDO",
+  "FINALIZADO",
+  "CANCELADO",
+] as const;
+export type StatusCadencia = (typeof STATUS_CADENCIA)[number];
+export type Movimento = "CARREGAR" | "DESCARREGAR";
+
+export interface VeiculoCadencia {
+  id: string;
+  /** placa do cavalo */
+  placa: string;
+  placaCarreta: string;
+  placaCentral: string;
+  motorista: string;
+  transportadora: string;
+  capacidade: number | null;
+  empresa: string;
+  movimento: Movimento;
+  produto: string;
+  destino: string;
+  operacao: string;
+  pedido: string;
+  checkin: string;
+  status: StatusCadencia;
+  statusEm: string;
+  patioEm: string | null;
+  embarqueEm: string | null;
+  aguardandoPedidoEm: string | null;
+  saida: string | null;
+  canceladoEm: string | null;
+  /** pesos da balança (t): 1ª pesagem, 2ª pesagem e líquido */
+  pesoEntrada: number | null;
+  pesoSaida: number | null;
+  pesoLiquido: number | null;
+  observacao: string;
+  atualizadoPor: string;
+  atualizadoEm: string;
+}
+
+export interface HistoricoCadencia {
+  status: StatusCadencia;
+  em: string;
+  por: string;
+}
+
+const txt = (v: unknown, max: number) =>
+  String(v ?? "")
+    .trim()
+    .slice(0, max);
+const UUID = /^[0-9a-f-]{36}$/i;
+const semTabela = (m: string) => /relation .* does not exist|Could not find the table/i.test(m);
+
+function erroSb(e: { message?: string } | null): never {
+  const m = e?.message ?? "erro desconhecido";
+  if (/row-level security|permission denied/i.test(m))
+    throw new Error("Você não tem permissão para alterar a Cadência (peça acesso de edição).");
+  if (semTabela(m) || /veiculo_id/.test(m))
+    throw new Error(
+      "As tabelas da Cadência ainda não existem no Supabase (rode as migrações 20261215120000_cadencia.sql e 20261215150000_cadencia_ordens.sql).",
+    );
+  throw new Error(`Supabase: ${m}`);
+}
+
+type Linha = Record<string, unknown>;
+const ts = (v: unknown) => (v ? String(v) : null);
+const paraVeiculo = (r: Linha): VeiculoCadencia => ({
+  id: String(r["id"]),
+  placa: String(r["placa"] ?? ""),
+  placaCarreta: String(r["placa_carreta"] ?? ""),
+  placaCentral: String(r["placa_central"] ?? ""),
+  motorista: String(r["motorista"] ?? ""),
+  transportadora: String(r["transportadora"] ?? ""),
+  capacidade: r["capacidade"] == null ? null : Number(r["capacidade"]),
+  empresa: String(r["empresa"] ?? ""),
+  movimento: r["movimento"] === "DESCARREGAR" ? "DESCARREGAR" : "CARREGAR",
+  produto: String(r["produto"] ?? ""),
+  destino: String(r["destino"] ?? ""),
+  operacao: String(r["operacao"] ?? ""),
+  pedido: String(r["pedido"] ?? ""),
+  checkin: String(r["checkin"] ?? ""),
+  status: (STATUS_CADENCIA as readonly string[]).includes(String(r["status"]))
+    ? (r["status"] as StatusCadencia)
+    : "CHECKIN",
+  statusEm: String(r["status_em"] ?? r["checkin"] ?? ""),
+  patioEm: ts(r["patio_em"]),
+  embarqueEm: ts(r["embarque_em"]),
+  aguardandoPedidoEm: ts(r["aguardando_pedido_em"]),
+  saida: ts(r["saida"]),
+  canceladoEm: ts(r["cancelado_em"]),
+  pesoEntrada: r["peso_entrada"] == null ? null : Number(r["peso_entrada"]),
+  pesoSaida: r["peso_saida"] == null ? null : Number(r["peso_saida"]),
+  pesoLiquido: r["peso_liquido"] == null ? null : Number(r["peso_liquido"]),
+  observacao: String(r["observacao"] ?? ""),
+  atualizadoPor: String(r["atualizado_por_email"] ?? r["criado_por_email"] ?? ""),
+  atualizadoEm: String(r["updated_at"] ?? ""),
+});
+
+/** Lê tudo em páginas de 1000 (limite do Supabase por consulta), até `max` linhas. */
+async function paginado<T>(
+  consulta: (
+    de: number,
+    ate: number,
+  ) => PromiseLike<{ data: T[] | null; error: { message?: string } | null }>,
+  max: number,
+): Promise<T[]> {
+  const out: T[] = [];
+  for (let de = 0; de < max; de += 1000) {
+    const { data, error } = await consulta(de, Math.min(de + 999, max - 1));
+    if (error) erroSb(error);
+    out.push(...(data ?? []));
+    if (!data || data.length < 1000) break;
+  }
+  return out;
+}
+
+/** Veículos em andamento + encerrados desde `desde`, e as ordens ligadas a eles. */
+async function lerCadencia(sb: SupabaseClient, desde: string) {
+  const [a, e] = await Promise.all([
+    paginado<Linha>(
+      (de, ate) =>
+        sb
+          .from("cadencia_veiculos")
+          .select("*")
+          .not("status", "in", "(FINALIZADO,CANCELADO)")
+          .order("checkin")
+          .range(de, ate),
+      5000,
+    ),
+    paginado<Linha>(
+      (de, ate) =>
+        sb
+          .from("cadencia_veiculos")
+          .select("*")
+          .in("status", ["FINALIZADO", "CANCELADO"])
+          .gte("checkin", `${desde}T00:00:00-03:00`)
+          .order("checkin", { ascending: false })
+          .range(de, ate),
+      6000,
+    ),
+  ]);
+  const veiculos = [...a, ...e].map((r) => paraVeiculo(r));
+  const ids = new Set(veiculos.map((v) => v.id));
+
+  // ordens ligadas a veículos (só as dos veículos lidos)
+  const { SELECT_ORDEM, paraOrdem } = await import("./ordens.functions");
+  const ordens: Record<string, Ordem[]> = {};
+  const linhasOrdem = await paginado<Parameters<typeof paraOrdem>[0]>(
+    (de, ate) =>
+      sb
+        .from("ordens_transporte")
+        .select(SELECT_ORDEM)
+        .not("veiculo_id", "is", null)
+        .order("numero")
+        .range(de, ate) as unknown as PromiseLike<{
+        data: Parameters<typeof paraOrdem>[0][] | null;
+        error: { message?: string } | null;
+      }>,
+    5000,
+  );
+  for (const r of linhasOrdem) {
+    const o = paraOrdem(r);
+    if (o.veiculoId && ids.has(o.veiculoId)) (ordens[o.veiculoId] ??= []).push(o);
+  }
+  return { veiculos, ordens, lidoEm: new Date().toISOString() };
+}
+
+export const listarCadencia = createServerFn({ method: "POST" })
+  .inputValidator((i: { desde: string }) => {
+    const desde = String(i?.desde ?? "");
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(desde)) throw new Error("Data inválida.");
+    return { desde };
+  })
+  .handler(async ({ data }) => {
+    const { sbDoUsuario } = await import("./supabase-usuario.server");
+    const { sb } = await sbDoUsuario();
+    return lerCadencia(sb, data.desde);
+  });
+
+/** Histórico de status de um veículo. */
+export const historicoCadencia = createServerFn({ method: "POST" })
+  .inputValidator((i: { id: string }) => {
+    const id = String(i?.id ?? "");
+    if (!UUID.test(id)) throw new Error("Veículo inválido.");
+    return { id };
+  })
+  .handler(async ({ data }) => {
+    const { sbDoUsuario } = await import("./supabase-usuario.server");
+    const { sb } = await sbDoUsuario();
+    const { data: h, error } = await sb
+      .from("cadencia_historico")
+      .select("status, em, por_email")
+      .eq("veiculo_id", data.id)
+      .order("em");
+    if (error) erroSb(error);
+    return (h ?? []).map((r): HistoricoCadencia => ({
+      status: r.status as StatusCadencia,
+      em: String(r.em),
+      por: String(r.por_email ?? ""),
+    }));
+  });
+
+export type DadosVeiculo = Pick<
+  VeiculoCadencia,
+  | "placa"
+  | "placaCarreta"
+  | "placaCentral"
+  | "motorista"
+  | "transportadora"
+  | "capacidade"
+  | "empresa"
+  | "movimento"
+  | "produto"
+  | "destino"
+  | "operacao"
+  | "pedido"
+  | "checkin"
+  | "status"
+  | "observacao"
+> & { id?: string | null };
+
+/** Inclui (sem id) ou altera (com id) um veículo. */
+export const salvarVeiculoCadencia = createServerFn({ method: "POST" })
+  .inputValidator((i: DadosVeiculo) => {
+    const placa = formatarPlaca(i?.placa);
+    if (!PLACA_OK.test(placa))
+      throw new Error("Placa do cavalo inválida (use AAA-0000 ou AAA-0A00).");
+    const placaCarreta = formatarPlaca(i?.placaCarreta);
+    const placaCentral = formatarPlaca(i?.placaCentral);
+    for (const [nome, v] of [
+      ["carreta", placaCarreta],
+      ["central", placaCentral],
+    ] as const)
+      if (v && !PLACA_OK.test(v))
+        throw new Error(`Placa da ${nome} inválida (use AAA-0000 ou AAA-0A00).`);
+    const cap = i?.capacidade == null || String(i.capacidade) === "" ? null : Number(i.capacidade);
+    if (cap != null && !(cap >= 0 && cap < 1000)) throw new Error("Capacidade inválida.");
+    const checkin = String(i?.checkin ?? "");
+    if (!checkin || Number.isNaN(Date.parse(checkin)))
+      throw new Error("Informe a data e a hora do check-in.");
+    const status = (STATUS_CADENCIA as readonly string[]).includes(String(i?.status))
+      ? (i.status as StatusCadencia)
+      : "CHECKIN";
+    const id = i?.id && UUID.test(String(i.id)) ? String(i.id) : null;
+    return {
+      id,
+      placa,
+      placaCarreta,
+      placaCentral,
+      motorista: txt(i?.motorista, 120).toUpperCase(),
+      transportadora: txt(i?.transportadora, 160).toUpperCase(),
+      capacidade: cap,
+      empresa: txt(i?.empresa, 20).toUpperCase() || "VNA",
+      movimento: (i?.movimento === "DESCARREGAR" ? "DESCARREGAR" : "CARREGAR") as Movimento,
+      produto: txt(i?.produto, 60).toUpperCase(),
+      destino: txt(i?.destino, 160).toUpperCase(),
+      operacao: txt(i?.operacao, 40).toUpperCase(),
+      pedido: txt(i?.pedido, 60),
+      checkin: new Date(checkin).toISOString(),
+      status,
+      observacao: txt(i?.observacao, 500),
+    };
+  })
+  .handler(async ({ data }) => {
+    const { sbDoUsuario } = await import("./supabase-usuario.server");
+    const { sb, email } = await sbDoUsuario();
+    const linha = {
+      placa: data.placa,
+      placa_carreta: data.placaCarreta || null,
+      placa_central: data.placaCentral || null,
+      motorista: data.motorista || null,
+      transportadora: data.transportadora || null,
+      capacidade: data.capacidade,
+      empresa: data.empresa,
+      movimento: data.movimento,
+      produto: data.produto || null,
+      destino: data.destino || null,
+      operacao: data.operacao || null,
+      pedido: data.pedido || null,
+      checkin: data.checkin,
+      status: data.status,
+      observacao: data.observacao || null,
+      atualizado_por_email: email || null,
+    };
+    const r = data.id
+      ? await sb.from("cadencia_veiculos").update(linha).eq("id", data.id).select("id").single()
+      : await sb
+          .from("cadencia_veiculos")
+          .insert({ ...linha, criado_por_email: email || null })
+          .select("id")
+          .single();
+    if (r.error) erroSb(r.error);
+    return { id: String(r.data?.id ?? data.id ?? "") };
+  });
+
+/** Muda só o status (botões do quadro). */
+export const mudarStatusCadencia = createServerFn({ method: "POST" })
+  .inputValidator((i: { id: string; status: StatusCadencia }) => {
+    const id = String(i?.id ?? "");
+    if (!UUID.test(id)) throw new Error("Veículo inválido.");
+    if (!(STATUS_CADENCIA as readonly string[]).includes(String(i?.status)))
+      throw new Error("Status inválido.");
+    return { id, status: i.status };
+  })
+  .handler(async ({ data }) => {
+    const { sbDoUsuario } = await import("./supabase-usuario.server");
+    const { sb, email } = await sbDoUsuario();
+    const { data: r, error } = await sb
+      .from("cadencia_veiculos")
+      .update({ status: data.status, atualizado_por_email: email || null })
+      .eq("id", data.id)
+      .select("id");
+    if (error) erroSb(error);
+    if (!r?.length) throw new Error("Veículo não encontrado ou sem permissão para alterar.");
+    return { ok: true };
+  });
+
+/** Exclui de vez (só administrador; os demais usam o status Cancelado). */
+export const excluirVeiculoCadencia = createServerFn({ method: "POST" })
+  .inputValidator((i: { id: string }) => {
+    const id = String(i?.id ?? "");
+    if (!UUID.test(id)) throw new Error("Veículo inválido.");
+    return { id };
+  })
+  .handler(async ({ data }) => {
+    const { sbDoUsuario } = await import("./supabase-usuario.server");
+    const { sb } = await sbDoUsuario();
+    const { data: r, error } = await sb
+      .from("cadencia_veiculos")
+      .delete()
+      .eq("id", data.id)
+      .select("id");
+    if (error) erroSb(error);
+    if (!r?.length) throw new Error("Só o administrador pode excluir (use o status Cancelado).");
+    return { ok: true };
+  });
+
+/* ------------------------------ link público ------------------------------ */
+
+/** Link público ativo (só administrador). */
+export const linkPublicoCadencia = createServerFn({ method: "GET" }).handler(async () => {
+  const { sbDoUsuario } = await import("./supabase-usuario.server");
+  const { sb } = await sbDoUsuario();
+  const { data, error } = await sb
+    .from("cadencia_links")
+    .select("token, created_at, criado_por_email")
+    .eq("ativo", true)
+    .order("created_at", { ascending: false })
+    .limit(1);
+  if (error) erroSb(error);
+  const l = data?.[0];
+  return l
+    ? {
+        token: String(l.token),
+        criadoEm: String(l.created_at),
+        por: String(l.criado_por_email ?? ""),
+      }
+    : null;
+});
+
+/** Cria um link novo (o anterior deixa de funcionar) ou só revoga (`revogar`). */
+export const novoLinkPublicoCadencia = createServerFn({ method: "POST" })
+  .inputValidator((i: { revogar?: boolean }) => ({ revogar: Boolean(i?.revogar) }))
+  .handler(async ({ data }) => {
+    const { sbDoUsuario } = await import("./supabase-usuario.server");
+    const { sb, email } = await sbDoUsuario();
+    const { error: e1 } = await sb
+      .from("cadencia_links")
+      .update({ ativo: false, revogado_em: new Date().toISOString() })
+      .eq("ativo", true);
+    if (e1) erroSb(e1);
+    if (data.revogar) return { token: null };
+    const bytes = crypto.getRandomValues(new Uint8Array(24));
+    const token = [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
+    const { error } = await sb
+      .from("cadencia_links")
+      .insert({ token, criado_por_email: email || null });
+    if (error) erroSb(error);
+    return { token };
+  });
+
+/** Página pública (sem login): valida o token e lê pelo servidor. Só leitura. */
+export const cadenciaPublica = createServerFn({ method: "POST" })
+  .inputValidator((i: { token: string }) => {
+    const token = String(i?.token ?? "");
+    if (!/^[0-9a-f]{32,128}$/.test(token)) throw new Error("Link inválido.");
+    return { token };
+  })
+  .handler(async ({ data }) => {
+    // lido por uma função do Supabase que só responde com um token ativo
+    // (não precisa da chave de serviço no servidor)
+    const { createClient } = await import("@supabase/supabase-js");
+    const { PUBLIC_SUPABASE_PUBLISHABLE_KEY, PUBLIC_SUPABASE_URL } =
+      await import("@/integrations/supabase/public-config");
+    const url = import.meta.env["VITE_SUPABASE_URL"] || PUBLIC_SUPABASE_URL;
+    const chave =
+      import.meta.env["VITE_SUPABASE_PUBLISHABLE_KEY"] || PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+    const sb = createClient(url, chave, {
+      auth: { storage: undefined, persistSession: false, autoRefreshToken: false },
+    });
+    const { data: j, error } = await sb.rpc("cadencia_publica", { p_token: data.token });
+    if (error) {
+      if (/LINK_INATIVO/.test(error.message ?? ""))
+        throw new Error("Este link não está mais ativo. Peça um novo ao administrador.");
+      throw new Error("Não foi possível ler a cadência agora. Tente de novo em instantes.");
+    }
+    const d = (j ?? {}) as {
+      veiculos?: Linha[];
+      ordens?: unknown[];
+      pesos?: { codigo: string; kg_por_unidade: number | string }[];
+      regras?: Record<string, unknown>[];
+    };
+    const veiculos = (d.veiculos ?? []).map((r) => paraVeiculo(r));
+    const ids = new Set(veiculos.map((v) => v.id));
+    const { paraOrdem } = await import("./ordens.functions");
+    const ordens: Record<string, Ordem[]> = {};
+    for (const r of d.ordens ?? []) {
+      const o = paraOrdem(r as Parameters<typeof paraOrdem>[0]);
+      if (o.veiculoId && ids.has(o.veiculoId)) (ordens[o.veiculoId] ??= []).push(o);
+    }
+    const pesos: Record<string, number> = Object.fromEntries(
+      (d.pesos ?? []).map((x) => [x.codigo, Number(x.kg_por_unidade)]),
+    );
+    const regras: RegraPallet[] = (d.regras ?? []).map((x) => ({
+      id: Number(x["id"]),
+      produtoCodigo: String(x["produto_codigo"] ?? ""),
+      produto: String(x["produto"] ?? ""),
+      categoria: String(x["categoria"] ?? ""),
+      qtdPallet: Number(x["qtd_pallet"]) || 0,
+      kg: x["kg"] == null ? null : Number(x["kg"]),
+      tipo: String(x["tipo"] ?? ""),
+    }));
+    return { veiculos, ordens, lidoEm: new Date().toISOString(), pesos, regras };
+  });
+
+/* ------------------------- importação da planilha (histórico) ------------------------- */
+
+/** Uma linha da planilha "CONTROLE DE OPERAÇÕES", já convertida no navegador. */
+export interface LinhaPlanilha {
+  chave: string;
+  placa: string;
+  motorista: string;
+  transportadora: string;
+  capacidade: number | null;
+  empresa: string;
+  movimento: Movimento;
+  produto: string;
+  destino: string;
+  operacao: string;
+  checkin: string;
+  embarqueEm: string | null;
+  aguardandoPedidoEm: string | null;
+  saida: string | null;
+  pesoEntrada: number | null;
+  pesoSaida: number | null;
+  pesoLiquido: number | null;
+  status: StatusCadencia;
+  observacao: string;
+}
+
+const dataOk = (v: unknown) =>
+  typeof v === "string" && !Number.isNaN(Date.parse(v)) ? new Date(v).toISOString() : null;
+const numOk = (v: unknown) =>
+  v == null || v === "" || !Number.isFinite(Number(v)) ? null : Number(v);
+
+/**
+ * Importa um lote (até 500 linhas) da planilha. Só administrador.
+ * Linhas já importadas (mesma chave) são ignoradas; veículos em andamento que já estão
+ * na Cadência com a mesma placa também (não duplica o que já foi lançado no portal).
+ */
+export const importarPlanilhaCadencia = createServerFn({ method: "POST" })
+  .inputValidator((i: { linhas: LinhaPlanilha[] }) => {
+    const linhas = (Array.isArray(i?.linhas) ? i.linhas : []).slice(0, 500).map((l) => {
+      const status = (STATUS_CADENCIA as readonly string[]).includes(String(l?.status))
+        ? (l.status as StatusCadencia)
+        : "FINALIZADO";
+      const checkin = dataOk(l?.checkin);
+      if (!checkin) throw new Error(`Linha sem data de check-in (${txt(l?.chave, 60)}).`);
+      return {
+        chave: txt(l?.chave, 120),
+        placa: txt(l?.placa, 12).toUpperCase() || "SEM PLACA",
+        motorista: txt(l?.motorista, 120).toUpperCase(),
+        transportadora: txt(l?.transportadora, 160).toUpperCase(),
+        capacidade: numOk(l?.capacidade),
+        empresa: txt(l?.empresa, 20).toUpperCase() || "VNA",
+        movimento: (l?.movimento === "DESCARREGAR" ? "DESCARREGAR" : "CARREGAR") as Movimento,
+        produto: txt(l?.produto, 60).toUpperCase(),
+        destino: txt(l?.destino, 160).toUpperCase(),
+        operacao: txt(l?.operacao, 40).toUpperCase(),
+        checkin,
+        embarqueEm: dataOk(l?.embarqueEm),
+        aguardandoPedidoEm: dataOk(l?.aguardandoPedidoEm),
+        saida: dataOk(l?.saida),
+        pesoEntrada: numOk(l?.pesoEntrada),
+        pesoSaida: numOk(l?.pesoSaida),
+        pesoLiquido: numOk(l?.pesoLiquido),
+        status,
+        observacao: txt(l?.observacao, 500),
+      };
+    });
+    if (!linhas.length) throw new Error("Nenhuma linha para importar.");
+    return { linhas };
+  })
+  .handler(async ({ data }) => {
+    const { sbDoUsuario } = await import("./supabase-usuario.server");
+    const { sb, email } = await sbDoUsuario();
+    const { data: eu } = await sb.auth.getUser();
+    const { data: papeis } = await sb
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", eu.user?.id ?? "")
+      .eq("role", "admin");
+    if (!papeis?.length) throw new Error("Só o administrador pode importar a planilha.");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const sa = supabaseAdmin as unknown as SupabaseClient;
+
+    // já importadas
+    const { data: ja, error: e1 } = await sa
+      .from("cadencia_veiculos")
+      .select("chave_planilha")
+      .in(
+        "chave_planilha",
+        data.linhas.map((l) => l.chave),
+      );
+    if (e1) erroSb(e1);
+    const jaTem = new Set((ja ?? []).map((r: { chave_planilha: string }) => r.chave_planilha));
+    // em andamento no portal (não duplica veículo já lançado à mão)
+    const { data: ativos, error: e2 } = await sa
+      .from("cadencia_veiculos")
+      .select("placa")
+      .not("status", "in", "(FINALIZADO,CANCELADO)");
+    if (e2) erroSb(e2);
+    const placasAtivas = new Set((ativos ?? []).map((r: { placa: string }) => r.placa));
+
+    const novas = data.linhas.filter(
+      (l) =>
+        l.chave &&
+        !jaTem.has(l.chave) &&
+        !(l.status !== "FINALIZADO" && l.status !== "CANCELADO" && placasAtivas.has(l.placa)),
+    );
+    if (!novas.length) return { incluidas: 0, ignoradas: data.linhas.length };
+    const quem = `planilha (importado por ${email || "administrador"})`;
+    const ultimo = (l: (typeof novas)[number]) =>
+      [l.saida, l.aguardandoPedidoEm, l.embarqueEm, l.checkin]
+        .filter((x): x is string => Boolean(x))
+        .sort()
+        .pop()!;
+    const { data: inc, error: e3 } = await sa
+      .from("cadencia_veiculos")
+      .insert(
+        novas.map((l) => ({
+          chave_planilha: l.chave,
+          placa: l.placa,
+          motorista: l.motorista || null,
+          transportadora: l.transportadora || null,
+          capacidade: l.capacidade,
+          empresa: l.empresa,
+          movimento: l.movimento,
+          produto: l.produto || null,
+          destino: l.destino || null,
+          operacao: l.operacao || null,
+          checkin: l.checkin,
+          embarque_em: l.embarqueEm,
+          aguardando_pedido_em: l.aguardandoPedidoEm,
+          saida: l.status === "FINALIZADO" ? (l.saida ?? ultimo(l)) : null,
+          peso_entrada: l.pesoEntrada,
+          peso_saida: l.pesoSaida,
+          peso_liquido: l.pesoLiquido,
+          status: l.status,
+          status_em: l.status === "FINALIZADO" ? (l.saida ?? ultimo(l)) : ultimo(l),
+          observacao: l.observacao || null,
+          criado_por_email: quem,
+          atualizado_por_email: quem,
+        })),
+      )
+      .select("id, chave_planilha");
+    if (e3) erroSb(e3);
+    // histórico: as etapas anteriores (a última o próprio gatilho já gravou)
+    const porChave = new Map(novas.map((l) => [l.chave, l]));
+    const hist: { veiculo_id: string; status: string; em: string; por_email: string }[] = [];
+    for (const r of (inc ?? []) as { id: string; chave_planilha: string }[]) {
+      const l = porChave.get(r.chave_planilha);
+      if (!l) continue;
+      const etapas: [StatusCadencia, string | null][] = [
+        ["CHECKIN", l.checkin],
+        ["EMBARQUE", l.embarqueEm],
+        ["AGUARDANDO_PEDIDO", l.aguardandoPedidoEm],
+      ];
+      for (const [st, em] of etapas)
+        if (em && st !== l.status) hist.push({ veiculo_id: r.id, status: st, em, por_email: quem });
+    }
+    for (let i = 0; i < hist.length; i += 1000) {
+      const { error } = await sa.from("cadencia_historico").insert(hist.slice(i, i + 1000));
+      if (error) erroSb(error);
+    }
+    return { incluidas: inc?.length ?? 0, ignoradas: data.linhas.length - (inc?.length ?? 0) };
+  });

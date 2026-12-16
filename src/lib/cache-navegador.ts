@@ -21,6 +21,7 @@ const GUARDAR = new Set([
   "nf-devolvidas",
   "notas-do-pedido",
   "detalhe-wk",
+  "lotes-wk",
 ]);
 
 function abrir(): Promise<IDBDatabase> {

@@ -14,14 +14,18 @@ import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAcessosRouteImport } from './routes/_authenticated/acessos'
+import { Route as AuthenticatedCadenciaRouteImport } from './routes/_authenticated/cadencia'
 import { Route as AuthenticatedCarteiraRouteImport } from './routes/_authenticated/carteira'
 import { Route as AuthenticatedConexaoWkRouteImport } from './routes/_authenticated/conexao-wk'
 import { Route as AuthenticatedFaturamentoRouteImport } from './routes/_authenticated/faturamento'
+import { Route as AuthenticatedLotesRouteImport } from './routes/_authenticated/lotes'
 import { Route as AuthenticatedNotasRouteImport } from './routes/_authenticated/notas'
 import { Route as AuthenticatedOrdensRouteImport } from './routes/_authenticated/ordens'
 import { Route as AuthenticatedPedidosRouteImport } from './routes/_authenticated/pedidos'
+import { Route as AuthenticatedPedidosInformadosRouteImport } from './routes/_authenticated/pedidos-informados'
 import { Route as AuthenticatedProgramacaoRouteImport } from './routes/_authenticated/programacao'
 import { Route as AuthenticatedRelatoriosAvancadosRouteImport } from './routes/_authenticated/relatorios-avancados'
+import { Route as CadenciaPublicaTokenRouteImport } from './routes/cadencia-publica.$token'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -47,6 +51,11 @@ const AuthenticatedAcessosRoute = AuthenticatedAcessosRouteImport.update({
   path: '/acessos',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedCadenciaRoute = AuthenticatedCadenciaRouteImport.update({
+  id: '/cadencia',
+  path: '/cadencia',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedCarteiraRoute = AuthenticatedCarteiraRouteImport.update({
   id: '/carteira',
   path: '/carteira',
@@ -63,6 +72,11 @@ const AuthenticatedFaturamentoRoute =
     path: '/faturamento',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedLotesRoute = AuthenticatedLotesRouteImport.update({
+  id: '/lotes',
+  path: '/lotes',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedNotasRoute = AuthenticatedNotasRouteImport.update({
   id: '/notas',
   path: '/notas',
@@ -78,6 +92,12 @@ const AuthenticatedPedidosRoute = AuthenticatedPedidosRouteImport.update({
   path: '/pedidos',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedPedidosInformadosRoute =
+  AuthenticatedPedidosInformadosRouteImport.update({
+    id: '/pedidos-informados',
+    path: '/pedidos-informados',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedProgramacaoRoute =
   AuthenticatedProgramacaoRouteImport.update({
     id: '/programacao',
@@ -90,34 +110,47 @@ const AuthenticatedRelatoriosAvancadosRoute =
     path: '/relatorios-avancados',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const CadenciaPublicaTokenRoute = CadenciaPublicaTokenRouteImport.update({
+  id: '/cadencia-publica/$token',
+  path: '/cadencia-publica/$token',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
   '/acessos': typeof AuthenticatedAcessosRoute
+  '/cadencia': typeof AuthenticatedCadenciaRoute
   '/carteira': typeof AuthenticatedCarteiraRoute
   '/conexao-wk': typeof AuthenticatedConexaoWkRoute
   '/faturamento': typeof AuthenticatedFaturamentoRoute
+  '/lotes': typeof AuthenticatedLotesRoute
   '/notas': typeof AuthenticatedNotasRoute
   '/ordens': typeof AuthenticatedOrdensRoute
   '/pedidos': typeof AuthenticatedPedidosRoute
+  '/pedidos-informados': typeof AuthenticatedPedidosInformadosRoute
   '/programacao': typeof AuthenticatedProgramacaoRoute
   '/relatorios-avancados': typeof AuthenticatedRelatoriosAvancadosRoute
+  '/cadencia-publica/$token': typeof CadenciaPublicaTokenRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
   '/acessos': typeof AuthenticatedAcessosRoute
+  '/cadencia': typeof AuthenticatedCadenciaRoute
   '/carteira': typeof AuthenticatedCarteiraRoute
   '/conexao-wk': typeof AuthenticatedConexaoWkRoute
   '/faturamento': typeof AuthenticatedFaturamentoRoute
+  '/lotes': typeof AuthenticatedLotesRoute
   '/notas': typeof AuthenticatedNotasRoute
   '/ordens': typeof AuthenticatedOrdensRoute
   '/pedidos': typeof AuthenticatedPedidosRoute
+  '/pedidos-informados': typeof AuthenticatedPedidosInformadosRoute
   '/programacao': typeof AuthenticatedProgramacaoRoute
   '/relatorios-avancados': typeof AuthenticatedRelatoriosAvancadosRoute
+  '/cadencia-publica/$token': typeof CadenciaPublicaTokenRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
@@ -126,14 +159,18 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
   '/_authenticated/acessos': typeof AuthenticatedAcessosRoute
+  '/_authenticated/cadencia': typeof AuthenticatedCadenciaRoute
   '/_authenticated/carteira': typeof AuthenticatedCarteiraRoute
   '/_authenticated/conexao-wk': typeof AuthenticatedConexaoWkRoute
   '/_authenticated/faturamento': typeof AuthenticatedFaturamentoRoute
+  '/_authenticated/lotes': typeof AuthenticatedLotesRoute
   '/_authenticated/notas': typeof AuthenticatedNotasRoute
   '/_authenticated/ordens': typeof AuthenticatedOrdensRoute
   '/_authenticated/pedidos': typeof AuthenticatedPedidosRoute
+  '/_authenticated/pedidos-informados': typeof AuthenticatedPedidosInformadosRoute
   '/_authenticated/programacao': typeof AuthenticatedProgramacaoRoute
   '/_authenticated/relatorios-avancados': typeof AuthenticatedRelatoriosAvancadosRoute
+  '/cadencia-publica/$token': typeof CadenciaPublicaTokenRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -142,28 +179,36 @@ export interface FileRouteTypes {
     | '/auth'
     | '/reset-password'
     | '/acessos'
+    | '/cadencia'
     | '/carteira'
     | '/conexao-wk'
     | '/faturamento'
+    | '/lotes'
     | '/notas'
     | '/ordens'
     | '/pedidos'
+    | '/pedidos-informados'
     | '/programacao'
     | '/relatorios-avancados'
+    | '/cadencia-publica/$token'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/auth'
     | '/reset-password'
     | '/acessos'
+    | '/cadencia'
     | '/carteira'
     | '/conexao-wk'
     | '/faturamento'
+    | '/lotes'
     | '/notas'
     | '/ordens'
     | '/pedidos'
+    | '/pedidos-informados'
     | '/programacao'
     | '/relatorios-avancados'
+    | '/cadencia-publica/$token'
   id:
     | '__root__'
     | '/'
@@ -171,14 +216,18 @@ export interface FileRouteTypes {
     | '/auth'
     | '/reset-password'
     | '/_authenticated/acessos'
+    | '/_authenticated/cadencia'
     | '/_authenticated/carteira'
     | '/_authenticated/conexao-wk'
     | '/_authenticated/faturamento'
+    | '/_authenticated/lotes'
     | '/_authenticated/notas'
     | '/_authenticated/ordens'
     | '/_authenticated/pedidos'
+    | '/_authenticated/pedidos-informados'
     | '/_authenticated/programacao'
     | '/_authenticated/relatorios-avancados'
+    | '/cadencia-publica/$token'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
@@ -186,6 +235,7 @@ export interface RootRouteChildren {
   AuthenticatedRouteRoute: typeof AuthenticatedRouteRouteWithChildren
   AuthRoute: typeof AuthRoute
   ResetPasswordRoute: typeof ResetPasswordRoute
+  CadenciaPublicaTokenRoute: typeof CadenciaPublicaTokenRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -225,6 +275,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAcessosRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/cadencia': {
+      id: '/_authenticated/cadencia'
+      path: '/cadencia'
+      fullPath: '/cadencia'
+      preLoaderRoute: typeof AuthenticatedCadenciaRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/carteira': {
       id: '/_authenticated/carteira'
       path: '/carteira'
@@ -244,6 +301,13 @@ declare module '@tanstack/react-router' {
       path: '/faturamento'
       fullPath: '/faturamento'
       preLoaderRoute: typeof AuthenticatedFaturamentoRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/lotes': {
+      id: '/_authenticated/lotes'
+      path: '/lotes'
+      fullPath: '/lotes'
+      preLoaderRoute: typeof AuthenticatedLotesRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/notas': {
@@ -267,6 +331,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedPedidosRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/pedidos-informados': {
+      id: '/_authenticated/pedidos-informados'
+      path: '/pedidos-informados'
+      fullPath: '/pedidos-informados'
+      preLoaderRoute: typeof AuthenticatedPedidosInformadosRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/programacao': {
       id: '/_authenticated/programacao'
       path: '/programacao'
@@ -281,29 +352,42 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedRelatoriosAvancadosRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/cadencia-publica/$token': {
+      id: '/cadencia-publica/$token'
+      path: '/cadencia-publica/$token'
+      fullPath: '/cadencia-publica/$token'
+      preLoaderRoute: typeof CadenciaPublicaTokenRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAcessosRoute: typeof AuthenticatedAcessosRoute
+  AuthenticatedCadenciaRoute: typeof AuthenticatedCadenciaRoute
   AuthenticatedCarteiraRoute: typeof AuthenticatedCarteiraRoute
   AuthenticatedConexaoWkRoute: typeof AuthenticatedConexaoWkRoute
   AuthenticatedFaturamentoRoute: typeof AuthenticatedFaturamentoRoute
+  AuthenticatedLotesRoute: typeof AuthenticatedLotesRoute
   AuthenticatedNotasRoute: typeof AuthenticatedNotasRoute
   AuthenticatedOrdensRoute: typeof AuthenticatedOrdensRoute
   AuthenticatedPedidosRoute: typeof AuthenticatedPedidosRoute
+  AuthenticatedPedidosInformadosRoute: typeof AuthenticatedPedidosInformadosRoute
   AuthenticatedProgramacaoRoute: typeof AuthenticatedProgramacaoRoute
   AuthenticatedRelatoriosAvancadosRoute: typeof AuthenticatedRelatoriosAvancadosRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAcessosRoute: AuthenticatedAcessosRoute,
+  AuthenticatedCadenciaRoute: AuthenticatedCadenciaRoute,
   AuthenticatedCarteiraRoute: AuthenticatedCarteiraRoute,
   AuthenticatedConexaoWkRoute: AuthenticatedConexaoWkRoute,
   AuthenticatedFaturamentoRoute: AuthenticatedFaturamentoRoute,
+  AuthenticatedLotesRoute: AuthenticatedLotesRoute,
   AuthenticatedNotasRoute: AuthenticatedNotasRoute,
   AuthenticatedOrdensRoute: AuthenticatedOrdensRoute,
   AuthenticatedPedidosRoute: AuthenticatedPedidosRoute,
+  AuthenticatedPedidosInformadosRoute: AuthenticatedPedidosInformadosRoute,
   AuthenticatedProgramacaoRoute: AuthenticatedProgramacaoRoute,
   AuthenticatedRelatoriosAvancadosRoute: AuthenticatedRelatoriosAvancadosRoute,
 }
@@ -316,6 +400,7 @@ const rootRouteChildren: RootRouteChildren = {
   AuthenticatedRouteRoute: AuthenticatedRouteRouteWithChildren,
   AuthRoute: AuthRoute,
   ResetPasswordRoute: ResetPasswordRoute,
+  CadenciaPublicaTokenRoute: CadenciaPublicaTokenRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

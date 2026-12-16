@@ -75,6 +75,11 @@ export interface Ordem {
   criadoEm: string;
   atualizadoEm: string;
   cargas: CargaOrdem[];
+  /** veículo da Cadência (uma carreta pode ter várias ordens) */
+  veiculoId: string | null;
+  veiculoLigadoEm: string | null;
+  /** características do granel cadastradas para os clientes da ordem (vão no PDF) */
+  caracteristicas: string[];
 }
 
 /** Supabase com o login do usuário (as regras de acesso valem). */
@@ -84,23 +89,24 @@ function erroSb(e: { message?: string; code?: string } | null): never {
   const m = e?.message ?? "erro desconhecido";
   if (/row-level security|permission denied/i.test(m))
     throw new Error(
-      "Você não tem permissão para alterar autorizações (peça acesso de edição em Autorizações de carregamento).",
+      "Você não tem permissão para alterar ordens (peça acesso de edição em Ordem de carregamento).",
     );
   if (/relation .* does not exist|Could not find the table/i.test(m))
     throw new Error(
-      "As tabelas de autorizações ainda não existem no Supabase (rode a migração 20261127120000_ordens_transporte.sql).",
+      "As tabelas de ordens ainda não existem no Supabase (rode a migração 20261127120000_ordens_transporte.sql).",
     );
   throw new Error(`Supabase: ${m}`);
 }
 
-const SELECT_ORDEM =
-  "id, numero, transportadora, transportadora_id, data_prevista, status, observacao, criado_por_email, created_at, updated_at, " +
+export const SELECT_ORDEM =
+  "id, numero, veiculo_id, veiculo_ligado_em, caracteristicas, transportadora, transportadora_id, data_prevista, status, observacao, criado_por_email, created_at, updated_at, " +
   "prev_chegada, motorista_nome, motorista_cpf, motorista_rg, motorista_cnh, motorista_fone, proprietario_nome, " +
   "proprietario_cnpj, rntrc, veiculo_cidade, placa1, placa2, placa3, " +
+  "cadencia_veiculos(placa, placa_carreta, placa_central, motorista), " +
   "ordem_cargas(id, sequencia, descricao, data_carregamento), " +
   "ordem_itens(carga_id, pedido_id, pedido_numero, pedido_item, cliente, uf, municipio, produto_codigo, produto, unidade, categoria, quantidade, cliente_cnpj, cliente_endereco, cliente_telefone)";
 
-interface LinhaSb {
+export interface LinhaSb {
   id: string;
   numero: number;
   transportadora: string;
@@ -138,7 +144,45 @@ interface LinhaSb {
   }[];
 }
 
-function paraOrdem(o: LinhaSb): Ordem {
+/**
+ * Motorista e placas da ordem; o que estiver vazio vem do veículo da Cadência ligado a ela
+ * (placa do cavalo, carreta, central e motorista) — assim saem no PDF da ordem de carregamento.
+ */
+function transporteComVeiculo(o: LinhaSb): Transporte {
+  const t = {
+    prevChegada: o.prev_chegada ?? null,
+    ...(Object.fromEntries(CAMPOS_TRANSPORTE.map(([k, col]) => [k, String(o[col] ?? "")])) as Omit<
+      Transporte,
+      "prevChegada"
+    >),
+  };
+  const bruto = o["cadencia_veiculos"] as
+    | {
+        placa?: string | null;
+        placa_carreta?: string | null;
+        placa_central?: string | null;
+        motorista?: string | null;
+      }
+    | {
+        placa?: string | null;
+        placa_carreta?: string | null;
+        placa_central?: string | null;
+        motorista?: string | null;
+      }[]
+    | null
+    | undefined;
+  const v = Array.isArray(bruto) ? bruto[0] : bruto;
+  if (!v) return t;
+  return {
+    ...t,
+    motoristaNome: t.motoristaNome || String(v.motorista ?? ""),
+    placa1: t.placa1 || String(v.placa ?? ""),
+    placa2: t.placa2 || String(v.placa_carreta ?? ""),
+    placa3: t.placa3 || String(v.placa_central ?? ""),
+  };
+}
+
+export function paraOrdem(o: LinhaSb): Ordem {
   return {
     id: o.id,
     numero: o.numero,
@@ -147,15 +191,15 @@ function paraOrdem(o: LinhaSb): Ordem {
     dataPrevista: o.data_prevista,
     status: o.status,
     observacao: o.observacao ?? "",
-    transporte: {
-      prevChegada: o.prev_chegada ?? null,
-      ...(Object.fromEntries(
-        CAMPOS_TRANSPORTE.map(([k, col]) => [k, String(o[col] ?? "")]),
-      ) as Omit<Transporte, "prevChegada">),
-    },
+    transporte: transporteComVeiculo(o),
     criadoPorEmail: o.criado_por_email ?? "",
     criadoEm: o.created_at,
     atualizadoEm: o.updated_at,
+    veiculoId: (o["veiculo_id"] as string | null) ?? null,
+    veiculoLigadoEm: (o["veiculo_ligado_em"] as string | null) ?? null,
+    caracteristicas: Array.isArray(o["caracteristicas"])
+      ? (o["caracteristicas"] as unknown[]).map(String).filter((x) => x.trim())
+      : [],
     cargas: [...(o.ordem_cargas ?? [])]
       .sort((a, b) => a.sequencia - b.sequencia)
       .map((c) => ({
@@ -235,6 +279,8 @@ interface NovaOrdem {
   observacao?: string;
   transporte?: Partial<Transporte>;
   cargas: { descricao?: string; dataCarregamento?: string | null; itens: ItemOrdem[] }[];
+  /** veículo da Cadência que vai levar esta ordem (opcional) */
+  veiculoId?: string | null;
 }
 
 function transporteSb(t: Partial<Transporte> | undefined) {
@@ -287,16 +333,20 @@ export const criarOrdem = createServerFn({ method: "POST" })
       .filter((c) => c.itens.length);
     if (!cargas.length)
       throw new Error("Inclua pelo menos uma carga com um pedido e a quantidade.");
-    if (cargas.length > 30) throw new Error("No máximo 30 cargas por autorização.");
+    if (cargas.length > 30) throw new Error("No máximo 30 cargas por ordem.");
     return {
       transportadora,
       transportadoraId: txt(input?.transportadoraId, 40) || null,
       dataPrevista: DATA.test(String(input?.dataPrevista ?? ""))
         ? String(input.dataPrevista)
         : null,
-      observacao: txt(input?.observacao, 1000),
+      observacao: txt(input?.observacao, 4000),
       transporte: transporteSb(input?.transporte),
       cargas,
+      veiculoId:
+        input?.veiculoId && /^[0-9a-f-]{36}$/i.test(String(input.veiculoId))
+          ? String(input.veiculoId)
+          : null,
     };
   })
   .handler(async ({ data }) => {
@@ -309,6 +359,7 @@ export const criarOrdem = createServerFn({ method: "POST" })
         data_prevista: data.dataPrevista,
         observacao: data.observacao || null,
         ...data.transporte,
+        ...(data.veiculoId ? { veiculo_id: data.veiculoId } : {}),
         criado_por_email: email || null,
       })
       .select("id, numero")
@@ -366,7 +417,7 @@ export const criarOrdem = createServerFn({ method: "POST" })
 export const alterarStatusOrdem = createServerFn({ method: "POST" })
   .inputValidator((input: { id: string; status: StatusOrdem }) => {
     const id = txt(input?.id, 40);
-    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Autorização inválida.");
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Ordem inválida.");
     if (!["aberta", "carregada", "cancelada"].includes(input?.status))
       throw new Error("Situação inválida.");
     return { id, status: input.status };
@@ -379,7 +430,7 @@ export const alterarStatusOrdem = createServerFn({ method: "POST" })
       .eq("id", data.id)
       .select("id");
     if (error) erroSb(error);
-    if (!r?.length) throw new Error("Autorização não encontrada ou sem permissão para alterar.");
+    if (!r?.length) throw new Error("Ordem não encontrada ou sem permissão para alterar.");
     return { ok: true };
   });
 
@@ -391,15 +442,15 @@ export const pesosProdutos = createServerFn({ method: "GET" }).handler(async () 
   return pesosDoSupabase();
 });
 
-/** Atualiza motorista, caminhão, previsão de chegada e observação de uma autorização. */
+/** Atualiza motorista, caminhão, previsão de chegada e observação de uma ordem. */
 export const atualizarTransporteOrdem = createServerFn({ method: "POST" })
   .inputValidator((input: { id: string; transporte: Partial<Transporte>; observacao?: string }) => {
     const id = txt(input?.id, 40);
-    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Autorização inválida.");
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Ordem inválida.");
     return {
       id,
       transporte: transporteSb(input?.transporte),
-      observacao: input?.observacao == null ? undefined : txt(input.observacao, 1000),
+      observacao: input?.observacao == null ? undefined : txt(input.observacao, 4000),
     };
   })
   .handler(async ({ data }) => {
@@ -412,7 +463,7 @@ export const atualizarTransporteOrdem = createServerFn({ method: "POST" })
       .eq("id", data.id)
       .select("id");
     if (error) erroSb(error);
-    if (!r?.length) throw new Error("Autorização não encontrada ou sem permissão para alterar.");
+    if (!r?.length) throw new Error("Ordem não encontrada ou sem permissão para alterar.");
     return { ok: true };
   });
 
@@ -482,5 +533,28 @@ export const salvarPalete = createServerFn({ method: "POST" })
       atualizado_por_email: email || null,
     });
     if (error) erroSb(error);
+    return { ok: true };
+  });
+
+/** Liga (ou desliga, com veiculoId null) uma ordem a um veículo da Cadência. */
+export const vincularOrdemVeiculo = createServerFn({ method: "POST" })
+  .inputValidator((i: { ordemId: string; veiculoId: string | null }) => {
+    const ordemId = String(i?.ordemId ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(ordemId)) throw new Error("Ordem inválida.");
+    const v = i?.veiculoId ? String(i.veiculoId) : null;
+    if (v && !/^[0-9a-f-]{36}$/i.test(v)) throw new Error("Veículo inválido.");
+    return { ordemId, veiculoId: v };
+  })
+  .handler(async ({ data }) => {
+    const { sb } = await sbDoUsuario();
+    // ligar: só ordem em aberto (desligar vale para qualquer uma)
+    let q = sb
+      .from("ordens_transporte")
+      .update({ veiculo_id: data.veiculoId })
+      .eq("id", data.ordemId);
+    if (data.veiculoId) q = q.eq("status", "aberta");
+    const { data: r, error } = await q.select("id");
+    if (error) erroSb(error);
+    if (!r?.length) throw new Error("Ordem não encontrada ou sem permissão para alterar.");
     return { ok: true };
   });

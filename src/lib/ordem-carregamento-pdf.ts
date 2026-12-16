@@ -1,5 +1,5 @@
 /**
- * Ordem de Carregamento (mesmo documento do Bsoft TMS), gerada a partir da Autorização.
+ * Ordem de Carregamento (mesmo documento do Bsoft TMS), gerada a partir da Ordem.
  * Uma página por carga e recebedor: remetente, recebedor, pedidos/produtos com quantidade,
  * peso e paletes, motorista, caminhão e observações (com a paletização calculada).
  */
@@ -194,14 +194,16 @@ const especieDe = (i: ItemOrdem, p?: Palete) => {
 export async function gerarOrdemCarregamentoPdf(
   o: Ordem,
   kgItem: (i: ItemOrdem) => number,
-  paletes: Record<string, Palete>,
+  paleteDe: (i: ItemOrdem) => Palete | undefined,
   salvar = true,
+  /** desenha dentro de um PDF já aberto (várias ordens num arquivo só) */
+  emDoc?: { doc: import("jspdf").jsPDF; novaPagina: boolean },
 ): Promise<ArrayBuffer> {
   const [{ jsPDF }, { default: autoTable }] = await Promise.all([
     import("jspdf"),
     import("jspdf-autotable"),
   ]);
-  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  const doc = emDoc?.doc ?? new jsPDF({ unit: "mm", format: "a4" });
   const W = doc.internal.pageSize.getWidth();
   const M = 8;
   const L = W - 2 * M;
@@ -210,8 +212,7 @@ export async function gerarOrdemCarregamentoPdf(
   const t = o.transporte;
   const emissao = new Date(o.criadoEm);
   const emissaoTxt = `${emissao.toLocaleDateString("pt-BR")} ${emissao.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}`;
-  const pal = (i: ItemOrdem) =>
-    paletes[i.produtoCodigo] ?? paletes[i.produtoCodigo.replace(/\D/g, "").padStart(8, "0")];
+  const pal = paleteDe;
 
   const barra = (titulo: string, y: number) => {
     doc.setFillColor(...CINZA_BARRA);
@@ -236,7 +237,7 @@ export async function gerarOrdemCarregamentoPdf(
 
   const lista = paginas(o);
   lista.forEach((pg, idx) => {
-    if (idx) doc.addPage();
+    if (idx || emDoc?.novaPagina) doc.addPage();
     const nro = lista.length > 1 ? `${o.numero}-${idx + 1}` : String(o.numero);
 
     /* cabeçalho */
@@ -320,10 +321,13 @@ export async function gerarOrdemCarregamentoPdf(
     autoTable(doc, {
       startY: y,
       margin: { left: M, right: M },
-      head: [["Pedido", "Produto", "Espécie", "Qtde", "Peso (kg)", "Paletes", "Cidade/UF"]],
+      head: [
+        ["Pedido", "Código", "Produto", "Espécie", "Qtde", "Peso (kg)", "Paletes", "Cidade/UF"],
+      ],
       body: [
         ...linhas.map((l) => [
           l.i.pedidoNumero,
+          l.i.produtoCodigo || "—",
           l.i.produto,
           especieDe(l.i, l.p),
           `${n3(l.i.quantidade)} ${l.i.unidade}`,
@@ -332,7 +336,7 @@ export async function gerarOrdemCarregamentoPdf(
           [l.i.municipio, l.i.uf].filter(Boolean).join(" / "),
         ]),
         [
-          { content: "Total", colSpan: 4, styles: { fontStyle: "bold", halign: "center" } },
+          { content: "Total", colSpan: 5, styles: { fontStyle: "bold", halign: "center" } },
           { content: kg(totPeso), styles: { fontStyle: "bold" } },
           {
             content: temPlt ? n3(Math.round(totPlt * 100) / 100) : "—",
@@ -351,12 +355,13 @@ export async function gerarOrdemCarregamentoPdf(
       },
       headStyles: { fillColor: CINZA_BARRA, fontStyle: "bold", halign: "center" },
       columnStyles: {
-        0: { cellWidth: 18, halign: "center" },
-        2: { cellWidth: 16, halign: "center" },
-        3: { cellWidth: 26, halign: "right" },
-        4: { cellWidth: 22, halign: "right" },
-        5: { cellWidth: 16, halign: "right" },
-        6: { cellWidth: 34 },
+        0: { cellWidth: 16, halign: "center" },
+        1: { cellWidth: 17, halign: "center" },
+        3: { cellWidth: 15, halign: "center" },
+        4: { cellWidth: 24, halign: "right" },
+        5: { cellWidth: 20, halign: "right" },
+        6: { cellWidth: 14, halign: "right" },
+        7: { cellWidth: 32 },
       },
     });
     y = fim() + 3;
@@ -396,22 +401,16 @@ export async function gerarOrdemCarregamentoPdf(
     const obs: string[] = [];
     for (const l of linhas) {
       if (!l.p || l.plts == null) continue;
+      // só cargas paletizadas (gorduras com regra de paletização):
+      // "384 BD - GORDURA VEGETAL;PALMISTE PURIPALMA;BALDE 14,5KG - 8 PALLETS"
       const inteiros = Math.floor(l.plts + 1e-9);
       const sobra = Math.round((l.i.quantidade - inteiros * l.p.unidadesPorPalete) * 1000) / 1000;
       obs.push(
-        `${n0(inteiros)} palete(s) de ${l.i.produto} em ${especieDe(l.i, l.p).toLowerCase()}` +
-          ` (${n3(l.p.unidadesPorPalete)} ${l.i.unidade}/palete` +
-          (l.p.camadas ? `, ${l.p.camadas} camadas de altura` : "") +
-          ")" +
-          (sobra > 0 ? ` + ${n3(sobra)} ${l.i.unidade} avulsos` : ""),
+        `${n3(l.i.quantidade)} ${l.i.unidade} - ${l.i.produto} - ${n0(inteiros)} PALLET${inteiros === 1 ? "" : "S"}` +
+          (sobra > 0 ? ` + ${n3(sobra)} ${l.i.unidade} AVULSOS` : ""),
       );
     }
-    const semPlt = linhas.filter((l) => !l.p && l.i.unidade.toUpperCase() !== "TON");
-    if (semPlt.length)
-      obs.push(
-        `Sem paletização cadastrada: ${[...new Set(semPlt.map((l) => l.i.produto))].join(", ")}`,
-      );
-    if (o.observacao) obs.push(o.observacao);
+    if (o.observacao) obs.push(...o.observacao.split(/\r?\n/));
     for (const l of obs) {
       for (const parte of doc.splitTextToSize(l, L - 2) as string[]) {
         doc.text(parte, M + 1, y);
@@ -439,12 +438,28 @@ export async function gerarOrdemCarregamentoPdf(
     doc.setFontSize(6.5);
     cor(SUAVE);
     doc.text(`Página ${idx + 1} de ${lista.length}`, M + 25, y + 15.5);
-    doc.text(`Autorização de carregamento #${o.numero} · Portal Comercial WK`, W / 2, y + 15.5, {
+    doc.text(`Ordem de carregamento #${o.numero} · Portal Comercial WK`, W / 2, y + 15.5, {
       align: "center",
     });
   });
 
+  if (emDoc) return new ArrayBuffer(0);
   const buf = doc.output("arraybuffer");
   if (salvar) doc.save(`ordem-carregamento-${o.numero}.pdf`);
   return buf;
+}
+
+/** Várias ordens num PDF só (ex.: todas as ordens de um veículo da Cadência). */
+export async function gerarOrdensCarregamentoPdf(
+  ordens: Ordem[],
+  kgItem: (i: ItemOrdem) => number,
+  paleteDe: (i: ItemOrdem) => Palete | undefined,
+  arquivo: string,
+): Promise<void> {
+  if (!ordens.length) return;
+  const { jsPDF } = await import("jspdf");
+  const doc = new jsPDF({ unit: "mm", format: "a4" });
+  for (const [i, o] of ordens.entries())
+    await gerarOrdemCarregamentoPdf(o, kgItem, paleteDe, false, { doc, novaPagina: i > 0 });
+  doc.save(arquivo);
 }

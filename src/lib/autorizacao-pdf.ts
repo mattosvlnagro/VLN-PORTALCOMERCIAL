@@ -1,5 +1,5 @@
 /**
- * PDF da Autorização de carregamento (gerado no navegador).
+ * PDF da Ordem de carregamento (gerado no navegador).
  * Cabeçalho com número e situação, dados da transportadora, cargas por Cliente → Pedido,
  * resumo por produto e campos de assinatura.
  */
@@ -83,7 +83,7 @@ export async function gerarPdfAutorizacao(
   doc.text("VILA NOVA AGROINDUSTRIAL LTDA", M, 14);
   doc.setFontSize(19);
   cor(TINTA);
-  doc.text("Autorização de carregamento", M, 23);
+  doc.text("Resumo da ordem de carregamento", M, 23);
   doc.setFont("helvetica", "normal");
   doc.setFontSize(8.5);
   cor(CINZA);
@@ -239,7 +239,7 @@ export async function gerarPdfAutorizacao(
           return [
             novo ? i.pedidoNumero : "",
             String(i.pedidoItem),
-            i.produto,
+            i.produtoCodigo ? `${i.produtoCodigo} - ${i.produto}` : i.produto,
             `${n3(i.quantidade)} ${i.unidade}`,
             t2(toneladasItem(i)),
           ];
@@ -305,7 +305,7 @@ export async function gerarPdfAutorizacao(
     body: [...porProduto.entries()]
       .sort((a, b) => b[1].t - a[1].t)
       .map(([k, p]) => [k.split("|")[0]!, `${n3(p.q)} ${p.unidade}`, t2(p.t)]),
-    foot: [["Total da autorização", porUnidade(todos), t2(tTotal)]],
+    foot: [["Total da ordem", porUnidade(todos), t2(tTotal)]],
     footStyles: { fillColor: VERDE_CLARO, textColor: VERDE_ESC, fontStyle: "bold" },
     columnStyles: { 1: { halign: "right", cellWidth: 62 }, 2: { halign: "right", cellWidth: 28 } },
     didParseCell: (d) => {
@@ -347,13 +347,13 @@ export async function gerarPdfAutorizacao(
     doc.setFontSize(7);
     cor(CINZA);
     doc.text(
-      `Autorização de carregamento nº ${String(o.numero).padStart(6, "0")}  ·  ${o.transportadora}`,
+      `Ordem de carregamento nº ${String(o.numero).padStart(6, "0")}  ·  ${o.transportadora}`,
       M,
       H - 7,
     );
     doc.text(`Página ${p} de ${paginas}`, W - M, H - 7, { align: "right" });
   }
 
-  if (salvar) doc.save(`autorizacao-carregamento-${String(o.numero).padStart(6, "0")}.pdf`);
+  if (salvar) doc.save(`resumo-ordem-carregamento-${String(o.numero).padStart(6, "0")}.pdf`);
   return doc.output("arraybuffer");
 }

@@ -13,6 +13,7 @@ import { PAGE_LABELS, PAGE_PATHS, type PageKey } from "@/lib/pages";
 import { useEffect, useState, type ComponentType } from "react";
 import {
   BarChart3,
+  Boxes,
   CalendarClock,
   ChevronsLeft,
   ChevronsRight,
@@ -23,7 +24,9 @@ import {
   KeyRound,
   LogOut,
   Menu,
+  NotebookPen,
   PlugZap,
+  Truck,
   Users,
   Wallet,
   X,
@@ -56,24 +59,38 @@ const CURTO: Partial<Record<PageKey, string>> = {
   wk_faturamento: "Faturamento",
   wk_carteira: "Carteira",
   wk_relatorios: "Relatórios",
-  wk_ordens: "Autorizações",
+  wk_pedidos_informados: "Pedidos informados",
+  wk_ordens: "Ordem de carregamento",
   wk_programacao: "Programação",
+  wk_lotes: "Lotes",
+  wk_cadencia: "Cadência",
 };
 const ICONE: Record<PageKey, Icone> = {
   wk_pedidos: ClipboardList,
+  wk_pedidos_informados: NotebookPen,
   wk_notas: FileText,
   wk_faturamento: BarChart3,
   wk_carteira: Wallet,
   wk_relatorios: FileBarChart2,
   wk_ordens: ClipboardCheck,
   wk_programacao: CalendarClock,
+  wk_lotes: Boxes,
+  wk_cadencia: Truck,
 };
 const GRUPOS: { titulo: string; paginas: PageKey[] }[] = [
   {
     titulo: "Comercial",
-    paginas: ["wk_pedidos", "wk_notas", "wk_faturamento", "wk_carteira", "wk_relatorios"],
+    paginas: [
+      "wk_pedidos",
+      "wk_pedidos_informados",
+      "wk_notas",
+      "wk_faturamento",
+      "wk_carteira",
+      "wk_relatorios",
+    ],
   },
-  { titulo: "Logística", paginas: ["wk_ordens", "wk_programacao"] },
+  { titulo: "Logística", paginas: ["wk_cadencia", "wk_ordens", "wk_programacao"] },
+  { titulo: "Estoque", paginas: ["wk_lotes"] },
 ];
 
 const CHAVE_MENU = "portal-wk:menu-compacto";

@@ -1,0 +1,171 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useQuery } from "@tanstack/react-query";
+import { useEffect, useMemo, useState } from "react";
+import { RefreshCw, Truck } from "lucide-react";
+import {
+  CargaVeiculo,
+  HorariosVeiculo,
+  OrdensVeiculo,
+  QuadroCadencia,
+} from "@/components/cadencia-quadro";
+import { Selo } from "@/components/painel";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { cadenciaPublica, type VeiculoCadencia } from "@/lib/cadencia.functions";
+import type { Ordem } from "@/lib/ordens.functions";
+import { baixarOrdem, baixarOrdens } from "@/lib/ordem-imprimir";
+import { ATIVO, STATUS, infoStatus, conjuntoPlacas, hora, isoDia, num } from "@/lib/cadencia-ui";
+
+/**
+ * Cadência pública (sem login) para a fábrica acompanhar e imprimir as ordens.
+ * Só leitura: o servidor valida o link (token criado pelo administrador na página Cadência).
+ */
+export const Route = createFileRoute("/cadencia-publica/$token")({
+  ssr: false,
+  component: Pagina,
+  head: () => ({
+    meta: [{ title: "Cadência — Vila Nova" }, { name: "robots", content: "noindex, nofollow" }],
+  }),
+});
+
+function Pagina() {
+  const { token } = Route.useParams();
+  const q = useQuery({
+    queryKey: ["cadencia-publica", token],
+    queryFn: () => cadenciaPublica({ data: { token } }),
+    refetchInterval: 30_000,
+    retry: 1,
+  });
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    const t = setInterval(() => setTick((x) => x + 1), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  const [aberto, setAberto] = useState<string | null>(null);
+  const [erroPdf, setErroPdf] = useState("");
+
+  const veiculos = useMemo(() => q.data?.veiculos ?? [], [q.data]);
+  const ordens = useMemo(() => q.data?.ordens ?? {}, [q.data]);
+  const ativos = veiculos.filter((v) => ATIVO(v.status));
+  const conta = (f: (v: VeiculoCadencia) => boolean) => ativos.filter(f).length;
+  const imprimir = (o: Ordem) =>
+    void baixarOrdem(o, q.data?.pesos ?? {}, q.data?.regras).catch((e: unknown) =>
+      setErroPdf(e instanceof Error ? e.message : String(e)),
+    );
+  const sel = aberto ? veiculos.find((v) => v.id === aberto) : undefined;
+  const erro = q.error instanceof Error ? q.error.message : q.error ? String(q.error) : "";
+
+  return (
+    <div className="min-h-screen bg-background">
+      <header className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b bg-[#1F5B2E] px-4 py-3 text-white">
+        <img
+          src="/logos/vilanova.png"
+          alt="Vila Nova"
+          className="h-9 rounded-md bg-white px-1.5 py-1"
+        />
+        <div className="min-w-0">
+          <h1 className="text-lg font-semibold leading-tight">Cadência do pátio</h1>
+          <p className="text-xs text-white/80">
+            Acompanhamento de carga e descarga · só visualização
+          </p>
+        </div>
+        <div className="ml-auto flex items-center gap-3 text-sm">
+          {q.data ? (
+            <span className="hidden text-white/85 sm:inline">
+              Pátio {conta((v) => v.status === "PATIO")} · Embarque{" "}
+              {conta((v) => v.status === "EMBARQUE")} · Aguard. pedido{" "}
+              {conta((v) => v.status === "AGUARDANDO_PEDIDO")}
+            </span>
+          ) : null}
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void q.refetch()}
+            disabled={q.isFetching}
+          >
+            <RefreshCw className={"mr-1.5 h-4 w-4 " + (q.isFetching ? "animate-spin" : "")} />
+            {q.data?.lidoEm ? hora(q.data.lidoEm) : "Atualizar"}
+          </Button>
+        </div>
+      </header>
+      <main className="space-y-3 p-3 sm:p-4">
+        {erro ? (
+          <div className="mx-auto mt-10 max-w-md rounded-xl border border-[#F2C7C3] bg-[#FBE4E2] px-4 py-3 text-center text-sm text-[#B3261E]">
+            {erro}
+          </div>
+        ) : (
+          <>
+            {erroPdf ? <p className="text-sm text-[#B3261E]">{erroPdf}</p> : null}
+            <QuadroCadencia
+              veiculos={veiculos}
+              ordens={ordens}
+              carregando={q.isLoading}
+              semCheckin
+              onAbrir={(v) => setAberto(v.id)}
+              onImprimir={imprimir}
+            />
+            <p className="text-center text-xs text-muted-foreground">
+              Atualiza sozinho a cada 30 segundos · clique num veículo para ver os horários e
+              imprimir as ordens de carregamento
+            </p>
+          </>
+        )}
+      </main>
+      {sel ? (
+        <Dialog open onOpenChange={(o) => (!o ? setAberto(null) : null)}>
+          <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
+            <DialogHeader>
+              <DialogTitle className="flex flex-wrap items-center gap-2">
+                <Truck className="h-5 w-5" />
+                <span className="font-mono">{conjuntoPlacas(sel)}</span>
+                <Selo tom={STATUS[sel.status].tom}>
+                  {infoStatus(sel.status, sel.movimento).label}
+                </Selo>
+              </DialogTitle>
+              <DialogDescription>
+                {sel.motorista || "—"} · {sel.transportadora || "—"} ·{" "}
+                {sel.movimento === "CARREGAR" ? "Carregar" : "Descarregar"}
+                {sel.capacidade != null ? ` · ${num(sel.capacidade)} t` : ""}
+              </DialogDescription>
+            </DialogHeader>
+            <div className="rounded-xl border p-3">
+              <b className="mb-2 block text-xs uppercase tracking-wide text-muted-foreground">
+                Carga
+              </b>
+              <CargaVeiculo v={sel} ordens={ordens[sel.id] ?? []} />
+            </div>
+            <div className="rounded-xl border p-3">
+              <b className="mb-2 block text-xs uppercase tracking-wide text-muted-foreground">
+                Horário de cada etapa
+              </b>
+              <HorariosVeiculo v={sel} ordens={ordens[sel.id] ?? []} />
+            </div>
+            <div className="rounded-xl border p-3">
+              <b className="mb-2 block text-xs uppercase tracking-wide text-muted-foreground">
+                Ordens de carregamento
+              </b>
+              <OrdensVeiculo
+                ordens={ordens[sel.id] ?? []}
+                onImprimir={imprimir}
+                onBaixarTodas={() =>
+                  void baixarOrdens(
+                    ordens[sel.id] ?? [],
+                    q.data?.pesos ?? {},
+                    q.data?.regras,
+                    `ordens-${sel.placa}-${isoDia(new Date())}.pdf`,
+                  )
+                }
+              />
+            </div>
+          </DialogContent>
+        </Dialog>
+      ) : null}
+    </div>
+  );
+}

@@ -597,7 +597,7 @@ function Pagina() {
             align: "right",
             render: (r) =>
               Number(r["qReservada"]) ? (
-                <span title={`Autorizações ${String(r["ordensReserva"])}`}>
+                <span title={`Ordens ${String(r["ordensReserva"])}`}>
                   {linha === "Gordura" ? n0(r["qReservada"]) : n2(r["qReservada"])}
                 </span>
               ) : (
@@ -1256,7 +1256,7 @@ function DetalhePedido({
                     className="px-3 py-2 text-right tabular-nums"
                     title={
                       reservas[`${p.id}|${i.item}`]
-                        ? `Autorizações ${reservas[`${p.id}|${i.item}`]!.ordens.map((n) => `#${n}`).join(", ")}`
+                        ? `Ordens ${reservas[`${p.id}|${i.item}`]!.ordens.map((n) => `#${n}`).join(", ")}`
                         : ""
                     }
                   >

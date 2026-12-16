@@ -4,11 +4,14 @@
 export const PAGE_KEYS = [
   "wk_notas",
   "wk_pedidos",
+  "wk_pedidos_informados",
   "wk_faturamento",
   "wk_carteira",
   "wk_relatorios",
   "wk_ordens",
   "wk_programacao",
+  "wk_lotes",
+  "wk_cadencia",
 ] as const;
 
 export type PageKey = (typeof PAGE_KEYS)[number];
@@ -16,21 +19,27 @@ export type PageKey = (typeof PAGE_KEYS)[number];
 export const PAGE_LABELS: Record<PageKey, string> = {
   wk_notas: "Notas Fiscais",
   wk_pedidos: "Pedidos",
+  wk_pedidos_informados: "Pedidos informados",
   wk_faturamento: "Faturamento (WK)",
   wk_carteira: "Carteira (WK)",
   wk_relatorios: "Relatórios avançados",
-  wk_ordens: "Autorizações de carregamento",
+  wk_ordens: "Ordem de carregamento",
   wk_programacao: "Programação de carregamento",
+  wk_lotes: "Lotes e validade",
+  wk_cadencia: "Cadência (pátio)",
 };
 
 export const PAGE_PATHS: Record<PageKey | "acessos", string> = {
   wk_notas: "/notas",
   wk_pedidos: "/pedidos",
+  wk_pedidos_informados: "/pedidos-informados",
   wk_faturamento: "/faturamento",
   wk_carteira: "/carteira",
   wk_relatorios: "/relatorios-avancados",
   wk_ordens: "/ordens",
   wk_programacao: "/programacao",
+  wk_lotes: "/lotes",
+  wk_cadencia: "/cadencia",
   acessos: "/acessos",
 };
 

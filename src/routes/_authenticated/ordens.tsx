@@ -1,6 +1,6 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Fragment, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import { PageGuard, useAccess } from "@/components/page-guard";
 import {
   Abas,
@@ -28,8 +28,6 @@ import {
   alterarStatusOrdem,
   atualizarTransporteOrdem,
   criarOrdem,
-  listarPaletes,
-  salvarPalete,
   type Palete,
   type Transporte,
   listarOrdens,
@@ -40,13 +38,30 @@ import {
   type StatusOrdem,
 } from "@/lib/ordens.functions";
 import type { PedidoLinha } from "@/lib/pedidos.server";
+import { clientesDestino, listarRemessas } from "@/lib/remessa.functions";
+import {
+  acharCaracteristica,
+  chaveCliente,
+  excluirCaracteristica,
+  listarCaracteristicas,
+  salvarCaracteristicas,
+  type Caracteristica,
+} from "@/lib/caracteristicas.functions";
+import { listarCadencia, type VeiculoCadencia } from "@/lib/cadencia.functions";
 import transportadorasWk from "@/lib/transportadoras-wk.json";
-import { kgDoItem, resumido } from "@/lib/produto-resumo";
-import produtosWk from "@/lib/produtos-wk.json";
+import { kgDoItem } from "@/lib/produto-resumo";
+import { REGRAS_PADRAO, indiceRegras, type BuscaRegra } from "@/lib/paletizacao";
+import { listarRegrasPallet } from "@/lib/paletizacao.functions";
+import { RegrasPaletizacao } from "@/components/regras-paletizacao";
 
 export const Route = createFileRoute("/_authenticated/ordens")({
+  // ?veiculo=<id>: abre a nova ordem já ligada ao veículo da Cadência
+  validateSearch: (s: Record<string, unknown>): { veiculo?: string } =>
+    typeof s["veiculo"] === "string" && /^[0-9a-f-]{36}$/i.test(s["veiculo"])
+      ? { veiculo: s["veiculo"] }
+      : {},
   component: Pagina,
-  head: () => ({ meta: [{ title: "Autorizações de carregamento — Portal Comercial WK" }] }),
+  head: () => ({ meta: [{ title: "Ordem de carregamento — Portal Comercial WK" }] }),
 });
 
 const iso = (d: Date) =>
@@ -128,13 +143,27 @@ function porClientePedido(itens: ItemOrdem[]) {
 
 const chaveItem = (pedidoId: string, item: number) => `${pedidoId}|${item}`;
 
-/* paletização padrão (Supabase produtos_palete), carregada pela página */
-let PALETES: Record<string, Palete> = {};
-const paleteDe = (codigo: string) =>
-  PALETES[codigo] ?? PALETES[codigo.replace(/\D/g, "").padStart(8, "0")];
-/** quantos paletes (com 2 casas) ou null sem cadastro */
-const paletesItem = (i: { produtoCodigo: string; quantidade: number }) => {
-  const p = paleteDe(i.produtoCodigo);
+/* paletização: as mesmas regras da página Pedidos (Supabase regras_paletizacao) */
+let REGRA: BuscaRegra = indiceRegras(REGRAS_PADRAO);
+const ESPECIE: Record<string, string> = { BD: "Balde", CX: "Caixa", SC: "Saco", FD: "Fardo" };
+/** Regra do produto (pelo código e, sem ele, pela descrição) no formato usado no PDF. */
+const paleteDe = (i: { produtoCodigo: string; produto: string }): Palete | undefined => {
+  const r =
+    REGRA(i.produtoCodigo, i.produto) ??
+    REGRA(i.produtoCodigo.replace(/\D/g, "").padStart(8, "0"), i.produto);
+  return r
+    ? {
+        produtoCodigo: r.produtoCodigo || i.produtoCodigo,
+        produto: r.produto,
+        unidadesPorPalete: r.qtdPallet,
+        camadas: null,
+        especie: ESPECIE[r.tipo.trim().toUpperCase()] ?? "",
+      }
+    : undefined;
+};
+/** quantos paletes (com 2 casas) ou null sem regra */
+const paletesItem = (i: { produtoCodigo: string; produto: string; quantidade: number }) => {
+  const p = paleteDe(i);
   return p ? Math.round((i.quantidade / p.unidadesPorPalete) * 100) / 100 : null;
 };
 
@@ -206,7 +235,14 @@ function Pagina() {
   const podeEditar = Boolean(access?.isAdmin || access?.editPages.includes("wk_ordens"));
   const [aba, setAba] = useState<Aba>("aberta");
   const [nova, setNova] = useState(false);
+  const [verCarac, setVerCarac] = useState(false);
   const [aberta, setAberta] = useState<Ordem | null>(null);
+  const { veiculo: veiculoBusca } = Route.useSearch();
+  const navigate = useNavigate();
+  // veio da Cadência (Gerar ordem): abre a nova ordem ligada ao veículo
+  useEffect(() => {
+    if (veiculoBusca && podeEditar) setNova(true);
+  }, [veiculoBusca, podeEditar]);
 
   // peso das embalagens (caixa/balde) salvo no Supabase
   const pesos = useQuery({
@@ -216,14 +252,17 @@ function Pagina() {
     retry: false,
   });
   if (pesos.data) PESOS = pesos.data;
-  const paletes = useQuery({
-    queryKey: ["produtos-palete"],
-    queryFn: () => listarPaletes(),
+  // regras de paletização: as mesmas da página Pedidos
+  const regrasQ = useQuery({
+    queryKey: ["regras-paletizacao"],
+    queryFn: () => listarRegrasPallet(),
     staleTime: 10 * 60 * 1000,
     retry: false,
   });
-  if (paletes.data) PALETES = Object.fromEntries(paletes.data.map((p) => [p.produtoCodigo, p]));
-  const [paletizacao, setPaletizacao] = useState(false);
+  const regras = useMemo(() => regrasQ.data?.regras ?? REGRAS_PADRAO, [regrasQ.data]);
+  REGRA = useMemo(() => indiceRegras(regras), [regras]);
+  const [verRegras, setVerRegras] = useState(false);
+  const podeEditarRegras = Boolean(access?.isAdmin || access?.editPages.includes("wk_pedidos"));
   const ordens = useQuery({
     queryKey: ["ordens", "todas"],
     queryFn: () => listarOrdens({ data: { status: "todas" } }),
@@ -252,7 +291,7 @@ function Pagina() {
   });
 
   const colunas: Coluna[] = [
-    { key: "numero", label: "Autorização", render: (r) => <b>#{String(r["numero"])}</b> },
+    { key: "numero", label: "Ordem", render: (r) => <b>#{String(r["numero"])}</b> },
     {
       key: "criadoEm",
       label: "Criada em",
@@ -289,19 +328,22 @@ function Pagina() {
     <PageGuard page="wk_ordens">
       <div className="space-y-4">
         <PageHeader
-          title="Autorizações de carregamento"
-          subtitle="Autorizações para a transportadora com as cargas e os pedidos · a autorização aberta reserva a quantidade no pedido"
+          title="Ordem de carregamento"
+          subtitle="Ordens para a transportadora com as cargas e os pedidos · a ordem aberta reserva a quantidade no pedido"
           right={
-            podeEditar ? (
-              <div className="flex gap-2">
-                <Button variant="outline" onClick={() => setPaletizacao(true)}>
-                  Paletização
-                </Button>
-                <Button onClick={() => setNova(true)}>Nova autorização</Button>
-              </div>
-            ) : (
-              <span className="text-xs text-muted-foreground">Somente visualização</span>
-            )
+            <div className="flex items-center gap-2">
+              <Button variant="outline" onClick={() => setVerRegras(true)}>
+                Regras de paletização
+              </Button>
+              <Button variant="outline" onClick={() => setVerCarac(true)}>
+                Características (granel)
+              </Button>
+              {podeEditar ? (
+                <Button onClick={() => setNova(true)}>Nova ordem</Button>
+              ) : (
+                <span className="text-xs text-muted-foreground">Somente visualização</span>
+              )}
+            </div>
           }
         />
 
@@ -326,8 +368,8 @@ function Pagina() {
         />
 
         <Painel
-          title="Autorizações"
-          subtitle="Clique numa autorização para ver as cargas, imprimir ou mudar a situação"
+          title="Ordens"
+          subtitle="Clique numa ordem para ver as cargas, imprimir ou mudar a situação"
         >
           <TabelaPaginada
             colunas={colunas}
@@ -338,21 +380,40 @@ function Pagina() {
             onPage={setPage}
             onRow={(r) => setAberta(lista.find((o) => o.id === r["id"]) ?? null)}
             carregando={ordens.isLoading}
-            vazio="Nenhuma autorização."
+            vazio="Nenhuma ordem."
           />
         </Painel>
 
-        {paletizacao ? (
-          <Paletizacao
-            onFechar={() => setPaletizacao(false)}
-            onSalvo={() => void paletes.refetch()}
-          />
+        <RegrasPaletizacao
+          aberto={verRegras}
+          onFechar={() => setVerRegras(false)}
+          regras={regras}
+          origem={regrasQ.data?.origem ?? "padrao"}
+          podeEditar={podeEditarRegras}
+          erroLeitura={
+            regrasQ.error instanceof Error
+              ? regrasQ.error.message
+              : regrasQ.error
+                ? String(regrasQ.error)
+                : undefined
+          }
+        />
+        {verCarac ? (
+          <CaracteristicasClientes podeEditar={podeEditar} onFechar={() => setVerCarac(false)} />
         ) : null}
         {nova ? (
           <NovaOrdem
-            onFechar={() => setNova(false)}
+            veiculoInicial={veiculoBusca ?? null}
+            onFechar={() => {
+              setNova(false);
+              if (veiculoBusca) void navigate({ to: "/cadencia" });
+            }}
             onCriada={(o) => {
               setNova(false);
+              if (veiculoBusca) {
+                void navigate({ to: "/cadencia" });
+                return;
+              }
               setAba("aberta");
               void ordens.refetch().then((r) => {
                 const criada = r.data?.find((x) => x.id === o.id);
@@ -379,6 +440,35 @@ function Pagina() {
 interface ItemForm extends ItemOrdem {
   pendente: number;
 }
+/** Características do produto (granel) de um cliente, confirmadas antes de criar a ordem. */
+interface BlocoCarac {
+  chave: string;
+  clienteNome: string;
+  clienteCnpj: string;
+  remessaDe: string; // cliente do pedido, quando a entrega é remessa para outro
+  produtoCodigo: string;
+  produto: string;
+  texto: string;
+  original: string;
+}
+
+/** Texto sem acento, em minúsculas (para a busca). */
+const semAcento = (v: string) =>
+  v
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+
+function useCaracteristicas(ativo = true) {
+  return useQuery({
+    queryKey: ["caracteristicas-cliente"],
+    queryFn: () => listarCaracteristicas(),
+    staleTime: 60_000,
+    retry: false,
+    enabled: ativo,
+  });
+}
+
 interface CargaForm {
   chave: number;
   descricao: string;
@@ -412,14 +502,33 @@ function usePedidosAbertos() {
   return { ...q, progresso };
 }
 
+/** Veículos da Cadência que podem receber ordem (quem não vê a Cadência não recebe a lista). */
+function useVeiculosCadencia() {
+  const desde = iso(new Date());
+  return useQuery({
+    queryKey: ["cadencia", desde],
+    queryFn: () => listarCadencia({ data: { desde } }),
+    staleTime: 30_000,
+    retry: false,
+  });
+}
+
 function NovaOrdem({
+  veiculoInicial,
   onFechar,
   onCriada,
 }: {
+  veiculoInicial: string | null;
   onFechar: () => void;
   onCriada: (o: { id: string; numero: number }) => void;
 }) {
   const qc = useQueryClient();
+  const cad = useVeiculosCadencia();
+  const veiculos = (cad.data?.veiculos ?? []).filter(
+    (v) => v.movimento === "CARREGAR" && !["FINALIZADO", "CANCELADO"].includes(v.status),
+  );
+  const [veiculoId, setVeiculoId] = useState<string>(veiculoInicial ?? "");
+  const [preenchido, setPreenchido] = useState("");
   const pedidos = usePedidosAbertos();
   const reservas = useQuery({
     queryKey: ["reservas-ordens"],
@@ -438,6 +547,33 @@ function NovaOrdem({
   const [buscaPedido, setBuscaPedido] = useState<Record<number, string>>({});
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
+  const caract = useCaracteristicas();
+  const remessas = useQuery({
+    queryKey: ["pedidos-remessa"],
+    queryFn: () => listarRemessas(),
+    staleTime: 60_000,
+    retry: false,
+  });
+  const [confirmarCarac, setConfirmarCarac] = useState<BlocoCarac[] | null>(null);
+
+  /** veículo escolhido: traz transportadora, motorista e placa da Cadência */
+  function usarVeiculo(v: VeiculoCadencia | undefined) {
+    if (!v) return;
+    setPreenchido(v.id);
+    if (v.transportadora) setTransportadora((t) => t || v.transportadora);
+    setTransporte((t) => ({
+      ...t,
+      motoristaNome: t.motoristaNome || v.motorista,
+      placa1: t.placa1 || v.placa,
+      placa2: t.placa2 || v.placaCarreta,
+      placa3: t.placa3 || v.placaCentral,
+    }));
+  }
+  useEffect(() => {
+    if (veiculoId && preenchido !== veiculoId)
+      usarVeiculo(cad.data?.veiculos.find((v) => v.id === veiculoId));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [veiculoId, cad.data]);
 
   /** já reservado em outras ordens + já colocado nesta ordem (outras linhas) */
   const usado = (pedidoId: string, item: number, excetoCarga?: number, excetoIdx?: number) => {
@@ -506,22 +642,65 @@ function NovaOrdem({
       .filter(Boolean),
   );
 
-  async function salvar() {
+  /** um bloco por cliente (o que recebe, na remessa) + produto granel da ordem */
+  function blocosCaracteristicas(): BlocoCarac[] {
+    const m = new Map<string, BlocoCarac>();
+    for (const i of todosItens) {
+      if (!(i.quantidade > 0) || i.categoria !== "Granel") continue;
+      const r = remessas.data?.[i.pedidoId];
+      const nome = r?.destinatarioNome || i.cliente;
+      const cnpj = r ? r.destinatarioCnpj : i.clienteCnpj;
+      const chave = `${chaveCliente(cnpj ?? "", nome)}|${i.produtoCodigo}`;
+      if (m.has(chave)) continue;
+      const achou = acharCaracteristica(caract.data ?? [], cnpj ?? "", nome, i.produtoCodigo);
+      m.set(chave, {
+        chave,
+        clienteNome: nome,
+        clienteCnpj: cnpj ?? "",
+        remessaDe: r ? i.cliente : "",
+        produtoCodigo: i.produtoCodigo,
+        produto: i.produto,
+        texto: achou?.descricao ?? "",
+        original: achou?.descricao ?? "",
+      });
+    }
+    return [...m.values()];
+  }
+
+  function salvar() {
     setErro("");
     if (!transportadora.trim()) return setErro("Informe a transportadora.");
     if (!todosItens.some((i) => i.quantidade > 0))
       return setErro("Inclua pelo menos um pedido com quantidade.");
     if (problemas.length) return setErro(problemas[0]!);
+    const blocos = blocosCaracteristicas();
+    if (blocos.length) return setConfirmarCarac(blocos);
+    void gravar([]);
+  }
+
+  async function gravar(blocos: BlocoCarac[]) {
+    setErro("");
     setSalvando(true);
     try {
+      // o texto confirmado fica só nesta ordem (o cadastro do cliente não muda)
+      const comTexto = blocos.filter((b) => b.texto.trim());
+      const carac = comTexto
+        .map((b) =>
+          comTexto.length > 1
+            ? `${b.clienteNome} - ${b.produto}:\n${b.texto.trim()}`
+            : b.texto.trim(),
+        )
+        .join("\n\n");
+      const obsFinal = [observacao.trim(), carac].filter(Boolean).join("\n\n");
       const t = TRANSPORTADORAS.find((x) => x.nome === transportadora.trim());
       const r = await criarOrdem({
         data: {
           transportadora: transportadora.trim(),
           transportadoraId: t?.id ?? null,
           dataPrevista: dataPrevista || null,
-          observacao,
+          observacao: obsFinal,
           transporte,
+          veiculoId: veiculoId || null,
           cargas: cargas
             .map((c) => ({
               descricao: c.descricao,
@@ -532,6 +711,8 @@ function NovaOrdem({
         },
       });
       void qc.invalidateQueries({ queryKey: ["reservas-ordens"] });
+      void qc.invalidateQueries({ queryKey: ["caracteristicas-cliente"] });
+      setConfirmarCarac(null);
       onCriada(r);
     } catch (e) {
       setErro(e instanceof Error ? e.message : String(e));
@@ -544,10 +725,10 @@ function NovaOrdem({
     <Dialog open onOpenChange={(v) => (!v && !salvando ? onFechar() : null)}>
       <DialogContent className="max-h-[92vh] max-w-5xl overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>Nova autorização de carregamento</DialogTitle>
+          <DialogTitle>Nova ordem de carregamento</DialogTitle>
           <DialogDescription>
             Escolha a transportadora, monte as cargas e inclua os pedidos com a quantidade de cada
-            item. A quantidade fica reservada no pedido enquanto a autorização estiver aberta.
+            item. A quantidade fica reservada no pedido enquanto a ordem estiver aberta.
           </DialogDescription>
         </DialogHeader>
 
@@ -577,6 +758,24 @@ function NovaOrdem({
             />
           </label>
         </div>
+        {veiculos.length || veiculoId ? (
+          <label className="text-xs text-muted-foreground">
+            Veículo da Cadência (a ordem fica ligada a ele; um veículo pode ter várias ordens)
+            <select
+              className="mt-1 h-9 w-full rounded-md border bg-background px-2 text-sm"
+              value={veiculoId}
+              onChange={(e) => setVeiculoId(e.target.value)}
+            >
+              <option value="">Sem veículo (ligar depois)</option>
+              {veiculos.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.placa} · {v.motorista || "sem motorista"} · {v.transportadora || "—"} ·{" "}
+                  {v.status === "CHECKIN" ? "check-in" : v.status.toLowerCase().replace("_", " ")}
+                </option>
+              ))}
+            </select>
+          </label>
+        ) : null}
         <div className="rounded-xl border p-3">
           <button
             type="button"
@@ -617,16 +816,29 @@ function NovaOrdem({
 
         <div className="space-y-3">
           {cargas.map((c, ci) => {
-            const busca = (buscaPedido[c.chave] ?? "").trim().toLowerCase();
-            const sugestoes = busca
+            const busca = semAcento((buscaPedido[c.chave] ?? "").trim());
+            const palavras = busca.split(/\s+/).filter(Boolean);
+            const sugestoes = palavras.length
               ? (pedidos.data ?? [])
-                  .filter((p) =>
-                    [p.numero, p.cliente, p.municipio, p.produtos, p.representante]
-                      .join(" ")
-                      .toLowerCase()
-                      .includes(busca),
-                  )
-                  .slice(0, 8)
+                  .filter((p) => {
+                    const r = remessas.data?.[p.id];
+                    const alvo = semAcento(
+                      [
+                        p.numero,
+                        p.cliente,
+                        p.cnpj,
+                        p.cnpj.replace(/\D/g, ""),
+                        p.municipio,
+                        p.uf,
+                        p.produtos,
+                        p.representante,
+                        r?.destinatarioNome ?? "",
+                      ].join(" "),
+                    );
+                    return palavras.every((w) => alvo.includes(w));
+                  })
+                  .sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"))
+                  .slice(0, 25)
               : [];
             return (
               <section key={c.chave} className="rounded-xl border p-3">
@@ -676,7 +888,7 @@ function NovaOrdem({
                 <div className="relative">
                   <Input
                     className="h-8"
-                    placeholder="Incluir pedido: digite o número, cliente, cidade ou produto…"
+                    placeholder="Incluir pedido: pesquise pelo cliente, CNPJ, número do pedido, cidade ou produto…"
                     value={buscaPedido[c.chave] ?? ""}
                     disabled={!pedidos.data}
                     onChange={(e) => setBuscaPedido((b) => ({ ...b, [c.chave]: e.target.value }))}
@@ -690,8 +902,13 @@ function NovaOrdem({
                           className="block w-full border-b px-3 py-1.5 text-left text-xs hover:bg-secondary"
                           onClick={() => adicionarPedido(c.chave, p)}
                         >
-                          <b>{p.numero}</b> · {p.cliente} ·{" "}
+                          <b>{p.cliente}</b> · pedido {p.numero} ·{" "}
                           {[p.municipio, p.uf].filter(Boolean).join("/")}
+                          {remessas.data?.[p.id] ? (
+                            <span className="ml-1 font-semibold text-[#B45309]">
+                              remessa para {remessas.data[p.id]!.destinatarioNome}
+                            </span>
+                          ) : null}
                           <span className="block text-muted-foreground">
                             {p.produtos} · a faturar:{" "}
                             {totalPorUnidade(
@@ -760,7 +977,14 @@ function NovaOrdem({
                                     {[i.municipio, i.uf].filter(Boolean).join("/")}
                                   </span>
                                 </td>
-                                <td className="px-2 py-1">{i.produto}</td>
+                                <td className="px-2 py-1">
+                                  {i.produtoCodigo ? (
+                                    <span className="font-mono text-xs text-muted-foreground">
+                                      {i.produtoCodigo}{" "}
+                                    </span>
+                                  ) : null}
+                                  {i.produto}
+                                </td>
                                 <td className="px-2 py-1 text-right tabular-nums">
                                   {n2(i.pendente)} {i.unidade}
                                 </td>
@@ -861,10 +1085,373 @@ function NovaOrdem({
           <Button variant="ghost" onClick={onFechar} disabled={salvando}>
             Cancelar
           </Button>
-          <Button onClick={() => void salvar()} disabled={salvando}>
-            {salvando ? "Salvando…" : "Criar autorização"}
+          <Button onClick={() => salvar()} disabled={salvando}>
+            {salvando ? "Salvando…" : "Criar ordem"}
           </Button>
         </div>
+      </DialogContent>
+      {confirmarCarac ? (
+        <ConfirmarCaracteristicas
+          blocos={confirmarCarac}
+          salvando={salvando}
+          erro={erro}
+          onMudar={setConfirmarCarac}
+          onVoltar={() => setConfirmarCarac(null)}
+          onConfirmar={() => void gravar(confirmarCarac)}
+        />
+      ) : null}
+    </Dialog>
+  );
+}
+
+/** Antes de criar a ordem: confirma (e pode editar) as características do granel. */
+function ConfirmarCaracteristicas({
+  blocos,
+  salvando,
+  erro,
+  onMudar,
+  onVoltar,
+  onConfirmar,
+}: {
+  blocos: BlocoCarac[];
+  salvando: boolean;
+  erro: string;
+  onMudar: (b: BlocoCarac[]) => void;
+  onVoltar: () => void;
+  onConfirmar: () => void;
+}) {
+  const set = (chave: string, p: Partial<BlocoCarac>) =>
+    onMudar(blocos.map((b) => (b.chave === chave ? { ...b, ...p } : b)));
+  const vazios = blocos.filter((b) => !b.texto.trim()).length;
+  return (
+    <Dialog open onOpenChange={(v) => (!v && !salvando ? onVoltar() : null)}>
+      <DialogContent className="max-h-[95vh] w-[95vw] max-w-6xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Confirmar características do produto</DialogTitle>
+          <DialogDescription>
+            Carregamento a granel: as características abaixo vão na observação desta ordem. Vieram
+            do cadastro do cliente e podem ser editadas aqui (a edição vale só para esta ordem).
+          </DialogDescription>
+        </DialogHeader>
+        <div className="space-y-3">
+          {blocos.map((b) => (
+            <section key={b.chave} className="rounded-xl border p-3">
+              <div className="mb-1.5 text-sm">
+                <b>{b.clienteNome}</b>
+                {b.remessaDe ? (
+                  <span className="ml-1 text-xs font-semibold text-[#B45309]">
+                    (remessa do pedido de {b.remessaDe})
+                  </span>
+                ) : null}
+                <div className="text-xs text-muted-foreground">
+                  {b.produtoCodigo ? `${b.produtoCodigo} · ` : ""}
+                  {b.produto}
+                  {!b.original ? " · sem características cadastradas para este cliente" : ""}
+                </div>
+              </div>
+              <textarea
+                className="min-h-[220px] w-full rounded-md border bg-background p-3 font-mono text-sm leading-relaxed"
+                placeholder="Ex.: DENSIDADE RELATIVA 50°C/20°C: 0,891 - 0,899 || COR LOVIBOND … || TEMPERATURA: 50-60°C&#10;TBHQ: 100PPM / ACIDO CITRICO: 25 PPM"
+                value={b.texto}
+                onChange={(e) => set(b.chave, { texto: e.target.value })}
+              />
+            </section>
+          ))}
+        </div>
+        {vazios ? (
+          <p className="text-xs text-[#B45309]">
+            {vazios === 1 ? "Um produto está" : `${vazios} produtos estão`} sem características — a
+            ordem sai sem elas.
+          </p>
+        ) : null}
+        {erro ? <p className="text-sm text-[#B3261E]">{erro}</p> : null}
+        <div className="flex justify-end gap-2 border-t pt-3">
+          <Button variant="ghost" onClick={onVoltar} disabled={salvando}>
+            Voltar
+          </Button>
+          <Button onClick={onConfirmar} disabled={salvando}>
+            {salvando ? "Salvando…" : "Confirmar e criar ordem"}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Cadastro das características do granel por cliente. */
+function CaracteristicasClientes({
+  podeEditar,
+  onFechar,
+}: {
+  podeEditar: boolean;
+  onFechar: () => void;
+}) {
+  const qc = useQueryClient();
+  const q = useCaracteristicas();
+  const [busca, setBusca] = useState("");
+  const [ed, setEd] = useState<Partial<Caracteristica> | null>(null);
+  const [erro, setErro] = useState("");
+  const [ocupado, setOcupado] = useState(false);
+  const [buscaCli, setBuscaCli] = useState("");
+  const clientes = useQuery({
+    queryKey: ["clientes-destino"],
+    queryFn: () => clientesDestino(),
+    staleTime: 60 * 60 * 1000,
+    retry: false,
+  });
+  /** todas as palavras precisam aparecer (sem acento; CNPJ com ou sem pontuação) */
+  const casa = (alvo: string, termo: string) => {
+    const t = semAcento(alvo);
+    const d = alvo.replace(/\D/g, "");
+    return semAcento(termo.trim())
+      .split(/\s+/)
+      .filter(Boolean)
+      .every(
+        (w) =>
+          t.includes(w) || (/^\d+$/.test(w.replace(/\D/g, "")) && d.includes(w.replace(/\D/g, ""))),
+      );
+  };
+  const lista = (q.data ?? []).filter((c) =>
+    casa(`${c.clienteNome} ${c.clienteCnpj} ${c.produtoCodigo} ${c.produto} ${c.descricao}`, busca),
+  );
+  const sugestoesCli =
+    ed && buscaCli.trim().length >= 1
+      ? (clientes.data ?? [])
+          .filter((c) => casa(`${c.nome} ${c.cnpj} ${c.municipio} ${c.uf}`, buscaCli))
+          // quem começa com o que foi digitado aparece primeiro
+          .sort(
+            (a, b) =>
+              Number(!semAcento(a.nome).startsWith(semAcento(buscaCli.trim()))) -
+                Number(!semAcento(b.nome).startsWith(semAcento(buscaCli.trim()))) ||
+              a.nome.localeCompare(b.nome, "pt-BR"),
+          )
+          .slice(0, 30)
+      : [];
+
+  async function gravar() {
+    if (!ed) return;
+    setErro("");
+    setOcupado(true);
+    try {
+      await salvarCaracteristicas({
+        data: {
+          itens: [
+            {
+              clienteNome: ed.clienteNome ?? "",
+              clienteCnpj: ed.clienteCnpj ?? "",
+              produtoCodigo: ed.produtoCodigo ?? "",
+              produto: ed.produto ?? "",
+              descricao: ed.descricao ?? "",
+            },
+          ],
+        },
+      });
+      // mudou cliente/produto de um registro que já existia: tira o antigo
+      if (
+        ed.id &&
+        (q.data ?? []).some(
+          (c) =>
+            c.id === ed.id &&
+            (c.clienteChave !== chaveCliente(ed.clienteCnpj ?? "", ed.clienteNome ?? "") ||
+              c.produtoCodigo !== (ed.produtoCodigo ?? "").trim()),
+        )
+      )
+        await excluirCaracteristica({ data: { id: ed.id } });
+      setEd(null);
+      setBuscaCli("");
+      void qc.invalidateQueries({ queryKey: ["caracteristicas-cliente"] });
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  async function excluir(id: number) {
+    setErro("");
+    try {
+      await excluirCaracteristica({ data: { id } });
+      void qc.invalidateQueries({ queryKey: ["caracteristicas-cliente"] });
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e));
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(v) => (!v ? onFechar() : null)}>
+      <DialogContent className="max-h-[92vh] max-w-4xl overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Características do produto por cliente (granel)</DialogTitle>
+          <DialogDescription>
+            Vão na observação das ordens de carregamento a granel. Na remessa (ex.: Atacadista
+            Pontual), vale o cliente que recebe. Produto em branco = vale para todo granel do
+            cliente.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            className="h-8 w-72"
+            placeholder="Pesquisar cliente, CNPJ, produto ou texto…"
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+          />
+          {podeEditar ? (
+            <Button
+              size="sm"
+              className="ml-auto"
+              onClick={() => {
+                setBuscaCli("");
+                setEd({ produtoCodigo: "" });
+              }}
+            >
+              Novo cadastro
+            </Button>
+          ) : null}
+        </div>
+        {ed ? (
+          <section className="grid gap-2 rounded-xl border p-3 sm:grid-cols-2">
+            <label className="text-xs text-muted-foreground">
+              Cliente * (pesquise no cadastro do WK)
+              <div className="relative">
+                <Input
+                  className="h-8"
+                  placeholder="Nome, CNPJ ou cidade do cliente…"
+                  value={buscaCli || ed.clienteNome || ""}
+                  onChange={(e) => {
+                    setBuscaCli(e.target.value);
+                    setEd({ ...ed, clienteNome: e.target.value });
+                  }}
+                />
+                {sugestoesCli.length ? (
+                  <div className="absolute z-20 mt-1 max-h-64 w-full overflow-y-auto rounded-md border bg-background shadow-lg">
+                    {sugestoesCli.map((c) => (
+                      <button
+                        key={c.id}
+                        type="button"
+                        className="block w-full border-b px-3 py-1.5 text-left text-xs text-foreground hover:bg-secondary"
+                        onClick={() => {
+                          setEd({ ...ed, clienteNome: c.nome, clienteCnpj: c.cnpj });
+                          setBuscaCli("");
+                        }}
+                      >
+                        <b>{c.nome}</b>
+                        <span className="block text-muted-foreground">
+                          {[c.cnpj, [c.municipio, c.uf].filter(Boolean).join("/")]
+                            .filter(Boolean)
+                            .join(" · ")}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                ) : buscaCli.trim().length >= 1 && clientes.isLoading ? (
+                  <p className="mt-1 text-[11px]">Lendo o cadastro de clientes…</p>
+                ) : buscaCli.trim().length >= 1 && clientes.data ? (
+                  <p className="mt-1 text-[11px]">
+                    Nenhum cliente do cadastro com essa pesquisa (pode salvar com o nome digitado).
+                  </p>
+                ) : null}
+              </div>
+            </label>
+            <label className="text-xs text-muted-foreground">
+              CNPJ (opcional)
+              <Input
+                className="h-8"
+                value={ed.clienteCnpj ?? ""}
+                onChange={(e) => setEd({ ...ed, clienteCnpj: e.target.value })}
+              />
+            </label>
+            <label className="text-xs text-muted-foreground">
+              Código do produto (em branco = todos)
+              <Input
+                className="h-8"
+                value={ed.produtoCodigo ?? ""}
+                onChange={(e) => setEd({ ...ed, produtoCodigo: e.target.value })}
+              />
+            </label>
+            <label className="text-xs text-muted-foreground">
+              Produto (descrição)
+              <Input
+                className="h-8"
+                value={ed.produto ?? ""}
+                onChange={(e) => setEd({ ...ed, produto: e.target.value })}
+              />
+            </label>
+            <label className="text-xs text-muted-foreground sm:col-span-2">
+              Características *
+              <textarea
+                className="mt-1 min-h-[110px] w-full rounded-md border bg-background p-2 font-mono text-xs"
+                value={ed.descricao ?? ""}
+                onChange={(e) => setEd({ ...ed, descricao: e.target.value })}
+              />
+            </label>
+            <div className="flex justify-end gap-2 sm:col-span-2">
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() => {
+                  setEd(null);
+                  setBuscaCli("");
+                }}
+                disabled={ocupado}
+              >
+                Cancelar
+              </Button>
+              <Button size="sm" onClick={() => void gravar()} disabled={ocupado}>
+                {ocupado ? "Salvando…" : "Salvar"}
+              </Button>
+            </div>
+          </section>
+        ) : null}
+        {erro ? <p className="text-sm text-[#B3261E]">{erro}</p> : null}
+        {q.isLoading ? (
+          <p className="text-sm text-muted-foreground">Carregando…</p>
+        ) : lista.length ? (
+          <div className="space-y-2">
+            {lista.map((c) => (
+              <div key={c.id} className="rounded-lg border p-2.5 text-sm">
+                <div className="flex flex-wrap items-center gap-2">
+                  <b>{c.clienteNome}</b>
+                  {c.clienteCnpj ? (
+                    <span className="text-xs text-muted-foreground">{c.clienteCnpj}</span>
+                  ) : null}
+                  <span className="rounded bg-secondary px-1.5 py-0.5 text-[11px]">
+                    {c.produtoCodigo ? `${c.produtoCodigo} · ${c.produto}` : "todo granel"}
+                  </span>
+                  {podeEditar ? (
+                    <span className="ml-auto flex gap-1">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7"
+                        onClick={() => {
+                          setBuscaCli("");
+                          setEd(c);
+                        }}
+                      >
+                        Editar
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        className="h-7 text-[#B3261E]"
+                        onClick={() => void excluir(c.id)}
+                      >
+                        Excluir
+                      </Button>
+                    </span>
+                  ) : null}
+                </div>
+                <p className="mt-1 whitespace-pre-line font-mono text-xs text-muted-foreground">
+                  {c.descricao}
+                </p>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <p className="text-sm text-muted-foreground">
+            Nenhuma característica cadastrada{busca ? " com essa pesquisa" : ""}.
+          </p>
+        )}
       </DialogContent>
     </Dialog>
   );
@@ -932,7 +1519,7 @@ function DetalheOrdem({
       <DialogContent className="max-h-[90vh] max-w-4xl overflow-y-auto">
         <DialogHeader>
           <DialogTitle>
-            Autorização #{o.numero} · {o.transportadora}
+            Ordem #{o.numero} · {o.transportadora}
           </DialogTitle>
           <DialogDescription>
             Criada em{" "}
@@ -959,7 +1546,7 @@ function DetalheOrdem({
             Ordem de carregamento (PDF)
           </Button>
           <Button size="sm" variant="outline" onClick={() => void imprimirOrdem(o)}>
-            Resumo da autorização
+            Resumo da ordem
           </Button>
         </div>
         <div className="rounded-xl border p-3 text-sm">
@@ -1028,7 +1615,9 @@ function DetalheOrdem({
           )}
         </div>
         {o.observacao ? (
-          <p className="rounded-lg border bg-secondary/40 p-2 text-sm">{o.observacao}</p>
+          <p className="whitespace-pre-line rounded-lg border bg-secondary/40 p-2 text-sm">
+            {o.observacao}
+          </p>
         ) : null}
 
         {o.cargas.map((c) => (
@@ -1059,7 +1648,14 @@ function DetalheOrdem({
                               <td className="w-16 py-0.5 text-muted-foreground">
                                 item {i.pedidoItem}
                               </td>
-                              <td className="py-0.5">{i.produto}</td>
+                              <td className="py-0.5">
+                                {i.produtoCodigo ? (
+                                  <span className="font-mono text-xs text-muted-foreground">
+                                    {i.produtoCodigo}{" "}
+                                  </span>
+                                ) : null}
+                                {i.produto}
+                              </td>
                               <td className="py-0.5 text-right tabular-nums">
                                 {i.quantidade.toLocaleString("pt-BR", { maximumFractionDigits: 3 })}{" "}
                                 {i.unidade}
@@ -1105,7 +1701,7 @@ function DetalheOrdem({
                     onClick={() => setConfirmar(true)}
                     disabled={Boolean(ocupado)}
                   >
-                    Cancelar autorização
+                    Cancelar ordem
                   </Button>
                 )}
               </>
@@ -1125,7 +1721,7 @@ function DetalheOrdem({
   );
 }
 
-/* ------------------------------ PDF da autorização ------------------------------ */
+/* ------------------------------ PDF da ordem ------------------------------ */
 
 async function imprimirOrdem(o: Ordem) {
   const { gerarPdfAutorizacao } = await import("@/lib/autorizacao-pdf");
@@ -1134,147 +1730,5 @@ async function imprimirOrdem(o: Ordem) {
 
 async function imprimirOrdemCarregamento(o: Ordem) {
   const { gerarOrdemCarregamentoPdf } = await import("@/lib/ordem-carregamento-pdf");
-  await gerarOrdemCarregamentoPdf(o, (i) => toneladasItem(i) * 1000, PALETES);
-}
-
-/* ------------------------------ paletização ------------------------------ */
-
-/** Produtos vendidos em caixa/balde (família 01/02) para cadastrar a paletização. */
-const PRODUTOS_PALETE = Object.values(
-  produtosWk as Record<string, { codigo: string; descricao: string; unidade: string }>,
-)
-  .filter(
-    (p) => ["CX", "BD", "UN"].includes(p.unidade) && ["01", "02"].includes(p.codigo.slice(0, 2)),
-  )
-  .map((p) => ({ ...p, resumo: resumido(p.codigo, p.descricao) }))
-  .sort((a, b) => a.descricao.localeCompare(b.descricao, "pt-BR"));
-
-function Paletizacao({ onFechar, onSalvo }: { onFechar: () => void; onSalvo: () => void }) {
-  const [linhas, setLinhas] = useState(() =>
-    PRODUTOS_PALETE.map((p) => {
-      const atual = paleteDe(p.codigo);
-      return {
-        codigo: p.codigo,
-        produto: p.descricao,
-        unidade: p.unidade,
-        unidades: atual ? String(atual.unidadesPorPalete) : "",
-        camadas: atual?.camadas ? String(atual.camadas) : "",
-        especie:
-          atual?.especie || (p.unidade === "CX" ? "Caixa" : p.unidade === "BD" ? "Balde" : ""),
-        salvo: Boolean(atual),
-      };
-    }),
-  );
-  const [ocupado, setOcupado] = useState(false);
-  const [msg, setMsg] = useState("");
-
-  async function salvarTudo() {
-    setOcupado(true);
-    setMsg("");
-    try {
-      for (const l of linhas) {
-        const n = Number(l.unidades.replace(",", "."));
-        if (n > 0)
-          await salvarPalete({
-            data: {
-              produtoCodigo: l.codigo,
-              produto: l.produto,
-              unidadesPorPalete: n,
-              camadas: l.camadas ? Number(l.camadas) : null,
-              especie: l.especie,
-            },
-          });
-        else if (l.salvo)
-          await salvarPalete({
-            data: {
-              produtoCodigo: l.codigo,
-              produto: l.produto,
-              unidadesPorPalete: 0,
-              camadas: null,
-              especie: "",
-              remover: true,
-            },
-          });
-      }
-      onSalvo();
-      onFechar();
-    } catch (e) {
-      setMsg(e instanceof Error ? e.message : String(e));
-    } finally {
-      setOcupado(false);
-    }
-  }
-
-  const muda = (k: number, campo: "unidades" | "camadas" | "especie", v: string) =>
-    setLinhas((ls) => ls.map((l, j) => (j === k ? { ...l, [campo]: v } : l)));
-
-  return (
-    <Dialog open onOpenChange={(v) => (!v && !ocupado ? onFechar() : null)}>
-      <DialogContent className="max-h-[90vh] max-w-3xl overflow-y-auto">
-        <DialogHeader>
-          <DialogTitle>Paletização padrão</DialogTitle>
-          <DialogDescription>
-            Quantas caixas ou baldes vão em cada palete. A ordem de carregamento calcula os paletes
-            e escreve a observação sozinha (ex.: “15 paletes de … em balde, 3 camadas”).
-          </DialogDescription>
-        </DialogHeader>
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full text-xs">
-            <thead className="bg-secondary/60 text-left">
-              <tr>
-                <th className="px-2 py-1.5">Produto</th>
-                <th className="px-2 py-1.5">Un.</th>
-                <th className="px-2 py-1.5 text-right">Unidades por palete</th>
-                <th className="px-2 py-1.5 text-right">Camadas</th>
-                <th className="px-2 py-1.5">Espécie</th>
-              </tr>
-            </thead>
-            <tbody>
-              {linhas.map((l, k) => (
-                <tr key={l.codigo} className="border-t">
-                  <td className="px-2 py-1">
-                    {l.produto}
-                    <span className="ml-1 text-muted-foreground">{l.codigo}</span>
-                  </td>
-                  <td className="px-2 py-1">{l.unidade}</td>
-                  <td className="px-2 py-1 text-right">
-                    <Input
-                      className="ml-auto h-7 w-24 text-right"
-                      inputMode="decimal"
-                      value={l.unidades}
-                      onChange={(e) => muda(k, "unidades", e.target.value)}
-                    />
-                  </td>
-                  <td className="px-2 py-1 text-right">
-                    <Input
-                      className="ml-auto h-7 w-16 text-right"
-                      inputMode="numeric"
-                      value={l.camadas}
-                      onChange={(e) => muda(k, "camadas", e.target.value)}
-                    />
-                  </td>
-                  <td className="px-2 py-1">
-                    <Input
-                      className="h-7 w-24"
-                      value={l.especie}
-                      onChange={(e) => muda(k, "especie", e.target.value)}
-                    />
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-        {msg ? <p className="text-sm text-[#B3261E]">{msg}</p> : null}
-        <div className="flex justify-end gap-2">
-          <Button variant="ghost" onClick={onFechar} disabled={ocupado}>
-            Cancelar
-          </Button>
-          <Button onClick={() => void salvarTudo()} disabled={ocupado}>
-            {ocupado ? "Salvando…" : "Salvar paletização"}
-          </Button>
-        </div>
-      </DialogContent>
-    </Dialog>
-  );
+  await gerarOrdemCarregamentoPdf(o, (i) => toneladasItem(i) * 1000, paleteDe);
 }

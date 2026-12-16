@@ -17,6 +17,7 @@ import {
   Plus,
   RotateCcw,
   Search,
+  Users,
   X,
 } from "lucide-react";
 import { PageGuard, useAccess } from "@/components/page-guard";
@@ -255,6 +256,23 @@ function Pagina() {
   const [fTransp, setFTransp] = useState("");
   const [fProduto, setFProduto] = useState("");
   const [fDia, setFDia] = useState("");
+  const [fCliente, setFCliente] = useState("");
+  const [clientesAberto, setClientesAberto] = useState(() => {
+    try {
+      return localStorage.getItem("portal-wk:prog-clientes") !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const alternarClientes = () =>
+    setClientesAberto((v) => {
+      try {
+        localStorage.setItem("portal-wk:prog-clientes", v ? "0" : "1");
+      } catch {
+        /* ignora */
+      }
+      return !v;
+    });
   const [sel, setSel] = useState<Set<string>>(new Set());
   const [editando, setEditando] = useState<Partial<CargaForm> | null>(null);
   const [reprogramar, setReprogramar] = useState<string[] | null>(null);
@@ -336,19 +354,36 @@ function Pagina() {
 
   const somaT = (l: Carga[]) => l.reduce((s, c) => s + c.toneladas, 0);
 
+  // clientes programados (do que está visível na aba/filtros) — para a coluna lateral/filtro
+  const clientesProg = useMemo(() => {
+    const m = new Map<string, { cliente: string; n: number; t: number }>();
+    for (const c of visiveis) {
+      const k = c.cliente || "(sem cliente)";
+      const o = m.get(k) ?? { cliente: k, n: 0, t: 0 };
+      o.n += 1;
+      o.t += c.toneladas;
+      m.set(k, o);
+    }
+    return [...m.values()].sort((a, b) => b.t - a.t || a.cliente.localeCompare(b.cliente, "pt-BR"));
+  }, [visiveis]);
+  // a tabela respeita o cliente escolhido na coluna lateral
+  const visiveisCli = fCliente
+    ? visiveis.filter((c) => (c.cliente || "(sem cliente)") === fCliente)
+    : visiveis;
+
   const transportadoras = [...new Set(todas.map((c) => c.transportadora).filter(Boolean))].sort();
   const produtos = [...new Set(todas.map((c) => c.produto).filter(Boolean))].sort();
 
   // agrupado por dia
   const dias = useMemo(() => {
     const m = new Map<string, Carga[]>();
-    for (const c of visiveis) {
+    for (const c of visiveisCli) {
       const l = m.get(c.dataCarregamento) ?? [];
       l.push(c);
       m.set(c.dataCarregamento, l);
     }
     return [...m.entries()].sort((a, b) => a[0].localeCompare(b[0]));
-  }, [visiveis]);
+  }, [visiveisCli]);
 
   async function mudar(ids: string[], situacao: Situacao) {
     setErroAcao("");
@@ -386,7 +421,7 @@ function Pagina() {
     ];
     const esc = (v: unknown) => `"${String(v ?? "").replace(/"/g, '""')}"`;
     const num = (v: number | null) => (v == null ? "" : String(v).replace(".", ","));
-    const linhas = visiveis.map((c) =>
+    const linhas = visiveisCli.map((c) =>
       [
         dataBR(c.dataCarregamento),
         diaSemana(c.dataCarregamento),
@@ -456,7 +491,7 @@ function Pagina() {
   }
 
   const idsSel = [...sel];
-  const todasSel = visiveis.length > 0 && visiveis.every((c) => sel.has(c.id));
+  const todasSel = visiveisCli.length > 0 && visiveisCli.every((c) => sel.has(c.id));
   const listaDias = fDia ? dias.filter(([d]) => d === fDia) : dias;
   const ativas = filtradas.filter((c) => c.situacao !== "cancelado");
   const nCarregadas = ativas.filter((c) => c.situacao === "carregado").length;
@@ -525,7 +560,7 @@ function Pagina() {
               size="icon"
               title="Exportar CSV"
               onClick={exportarCsv}
-              disabled={!visiveis.length}
+              disabled={!visiveisCli.length}
             >
               <Download className="h-4 w-4" />
             </Button>
@@ -682,216 +717,236 @@ function Pagina() {
           ) : null}
         </div>
 
-        {/* tabela */}
-        {q.isLoading ? (
-          <Carregando mensagem="Lendo a programação…" compacto />
-        ) : !listaDias.length ? (
-          <Vazio>Nenhuma carga neste período.</Vazio>
-        ) : (
-          <div className="overflow-x-auto rounded-xl border bg-card">
-            <table className="w-full text-sm">
-              <thead>
-                <tr className="border-b text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
-                  {podeEditar ? (
-                    <th className="w-9 py-2.5 pl-4">
-                      <input
-                        type="checkbox"
-                        className="accent-[#1F6B35]"
-                        checked={todasSel}
-                        onChange={() =>
-                          setSel(todasSel ? new Set() : new Set(visiveis.map((c) => c.id)))
-                        }
-                      />
-                    </th>
-                  ) : null}
-                  <th className="px-3 py-2.5">Data</th>
-                  <th className="px-3 py-2.5">Produto</th>
-                  <th className="min-w-[260px] px-3 py-2.5">Cliente</th>
-                  <th className="px-3 py-2.5 text-right">Carga</th>
-                  <th className="px-3 py-2.5">Transportadora</th>
-                  <th className="px-3 py-2.5">Situação</th>
-                  <th className="px-3 py-2.5">NF</th>
-                  <th className="px-3 py-2.5">Entrega</th>
-                  <th className="w-10 px-3 py-2.5" />
-                </tr>
-              </thead>
-              <tbody>
-                {listaDias.map(([dia, lista]) => {
-                  const ehHoje = dia === hoje;
-                  const passado = dia < hoje;
-                  return (
-                    <Fragment key={dia}>
-                      {lista.map((c, idx) => {
-                        const atrasada = pendente(c) && c.dataCarregamento < hoje;
-                        return (
-                          <tr
-                            key={c.id}
-                            className={
-                              "group cursor-pointer transition-colors hover:bg-[#F6FAF4] " +
-                              (idx === 0
-                                ? "border-t-2 border-[#DDE5D9] "
-                                : "border-t border-[#EEF1EC] ") +
-                              (ehHoje && !sel.has(c.id) ? "bg-[#F4FAF2] " : "") +
-                              (sel.has(c.id) ? "bg-[#EEF6EC] " : "") +
-                              (c.situacao === "cancelado"
-                                ? "text-muted-foreground line-through "
-                                : "")
+        {/* clientes programados (coluna lateral / filtro) + tabela */}
+        <div className="flex items-start gap-3">
+          <ListaClientes
+            clientes={clientesProg}
+            sel={fCliente}
+            aberto={clientesAberto}
+            onSel={(c) => {
+              setFCliente(c === fCliente ? "" : c);
+              setSel(new Set());
+            }}
+            onToggle={alternarClientes}
+          />
+          <div className="min-w-0 flex-1 space-y-3">
+            {q.isLoading ? (
+              <Carregando mensagem="Lendo a programação…" compacto />
+            ) : !listaDias.length ? (
+              <Vazio>Nenhuma carga neste período.</Vazio>
+            ) : (
+              <div className="overflow-x-auto rounded-xl border bg-card">
+                <table className="w-full text-sm">
+                  <thead>
+                    <tr className="border-b text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      {podeEditar ? (
+                        <th className="w-9 py-2.5 pl-4">
+                          <input
+                            type="checkbox"
+                            className="accent-[#1F6B35]"
+                            checked={todasSel}
+                            onChange={() =>
+                              setSel(todasSel ? new Set() : new Set(visiveisCli.map((c) => c.id)))
                             }
-                            onClick={() => setEditando({ ...cargaParaForm(c) })}
-                          >
-                            {podeEditar ? (
-                              <td className="py-2.5 pl-4" onClick={(e) => e.stopPropagation()}>
-                                <input
-                                  type="checkbox"
-                                  className="accent-[#1F6B35]"
-                                  checked={sel.has(c.id)}
-                                  onChange={() =>
-                                    setSel((s) => {
-                                      const n = new Set(s);
-                                      if (n.has(c.id)) n.delete(c.id);
-                                      else n.add(c.id);
-                                      return n;
-                                    })
+                          />
+                        </th>
+                      ) : null}
+                      <th className="px-3 py-2.5">Data</th>
+                      <th className="px-3 py-2.5">Produto</th>
+                      <th className="min-w-[260px] px-3 py-2.5">Cliente</th>
+                      <th className="px-3 py-2.5 text-right">Carga</th>
+                      <th className="px-3 py-2.5">Transportadora</th>
+                      <th className="px-3 py-2.5">Situação</th>
+                      <th className="px-3 py-2.5">NF</th>
+                      <th className="px-3 py-2.5">Entrega</th>
+                      <th className="w-10 px-3 py-2.5" />
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {listaDias.map(([dia, lista]) => {
+                      const ehHoje = dia === hoje;
+                      const passado = dia < hoje;
+                      return (
+                        <Fragment key={dia}>
+                          {lista.map((c, idx) => {
+                            const atrasada = pendente(c) && c.dataCarregamento < hoje;
+                            return (
+                              <tr
+                                key={c.id}
+                                className={
+                                  "group cursor-pointer transition-colors hover:bg-[#F6FAF4] " +
+                                  (idx === 0
+                                    ? "border-t-2 border-[#DDE5D9] "
+                                    : "border-t border-[#EEF1EC] ") +
+                                  (ehHoje && !sel.has(c.id) ? "bg-[#F4FAF2] " : "") +
+                                  (sel.has(c.id) ? "bg-[#EEF6EC] " : "") +
+                                  (c.situacao === "cancelado"
+                                    ? "text-muted-foreground line-through "
+                                    : "")
+                                }
+                                onClick={() => setEditando({ ...cargaParaForm(c) })}
+                              >
+                                {podeEditar ? (
+                                  <td className="py-2.5 pl-4" onClick={(e) => e.stopPropagation()}>
+                                    <input
+                                      type="checkbox"
+                                      className="accent-[#1F6B35]"
+                                      checked={sel.has(c.id)}
+                                      onChange={() =>
+                                        setSel((s) => {
+                                          const n = new Set(s);
+                                          if (n.has(c.id)) n.delete(c.id);
+                                          else n.add(c.id);
+                                          return n;
+                                        })
+                                      }
+                                    />
+                                  </td>
+                                ) : null}
+                                <td
+                                  className={
+                                    "whitespace-nowrap px-3 py-2.5 tabular-nums " +
+                                    (passado
+                                      ? "text-muted-foreground"
+                                      : "text-secondary-foreground")
                                   }
-                                />
-                              </td>
-                            ) : null}
-                            <td
-                              className={
-                                "whitespace-nowrap px-3 py-2.5 tabular-nums " +
-                                (passado ? "text-muted-foreground" : "text-secondary-foreground")
-                              }
-                            >
-                              <span className="font-semibold">{dataBR(dia)}</span>
-                              <span className="ml-1.5 text-xs text-muted-foreground">
-                                {diaSemana(dia)}
-                              </span>
-                              {ehHoje && idx === 0 ? (
-                                <span className="ml-1.5 text-[10px] font-bold uppercase text-[#1F6B35]">
-                                  hoje
-                                </span>
-                              ) : null}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-secondary-foreground">
-                              {c.produto}
-                            </td>
-                            <td className="px-3 py-2.5">
-                              <span className="font-medium">{c.cliente}</span>
-                              {c.uf ? (
-                                <span className="ml-1.5 text-xs text-muted-foreground">{c.uf}</span>
-                              ) : null}
-                              {remessas[c.pedidoId] ? (
-                                <div className="mt-0.5 text-xs font-medium text-[#B45309]">
-                                  Remessa → {remessas[c.pedidoId]!.destinatarioNome}
-                                  {lugarRemessa(remessas[c.pedidoId]!) ? (
-                                    <span className="font-normal text-muted-foreground">
-                                      {" "}
-                                      · {lugarRemessa(remessas[c.pedidoId]!)}
+                                >
+                                  <span className="font-semibold">{dataBR(dia)}</span>
+                                  <span className="ml-1.5 text-xs text-muted-foreground">
+                                    {diaSemana(dia)}
+                                  </span>
+                                  {ehHoje && idx === 0 ? (
+                                    <span className="ml-1.5 text-[10px] font-bold uppercase text-[#1F6B35]">
+                                      hoje
                                     </span>
                                   ) : null}
-                                </div>
-                              ) : null}
-                              {c.comentario ? (
-                                <div className="mt-0.5 line-clamp-1 max-w-[340px] text-xs text-muted-foreground">
-                                  {c.comentario}
-                                </div>
-                              ) : null}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
-                              {n2(c.toneladas)} t
-                              {cat === "Gordura" && c.quantidade ? (
-                                <div className="text-xs text-muted-foreground">
-                                  {n2(c.quantidade)} {c.unidade}
-                                </div>
-                              ) : null}
-                              {(() => {
-                                const x = palletDe(c);
-                                if (!x) return null;
-                                if ("semRegra" in x)
-                                  return (
-                                    <div className="text-[11px] text-[#B3261E]">
-                                      sem regra de paletização
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-secondary-foreground">
+                                  {c.produto}
+                                </td>
+                                <td className="px-3 py-2.5">
+                                  <span className="font-medium">{c.cliente}</span>
+                                  {c.uf ? (
+                                    <span className="ml-1.5 text-xs text-muted-foreground">
+                                      {c.uf}
+                                    </span>
+                                  ) : null}
+                                  {remessas[c.pedidoId] ? (
+                                    <div className="mt-0.5 text-xs font-medium text-[#B45309]">
+                                      Remessa → {remessas[c.pedidoId]!.destinatarioNome}
+                                      {lugarRemessa(remessas[c.pedidoId]!) ? (
+                                        <span className="font-normal text-muted-foreground">
+                                          {" "}
+                                          · {lugarRemessa(remessas[c.pedidoId]!)}
+                                        </span>
+                                      ) : null}
                                     </div>
-                                  );
-                                return (
-                                  <div
-                                    className={`max-w-[220px] whitespace-normal text-[11px] font-medium ${
-                                      x.p.sobra ? "text-[#B45309]" : "text-[#1F6B35]"
-                                    }`}
-                                    title={`${x.porPallet} ${c.unidade || "un"} por pallet`}
-                                  >
-                                    {x.texto}
-                                  </div>
-                                );
-                              })()}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5">
-                              {c.transportadora ? (
-                                <span
-                                  className="block max-w-[240px] truncate"
-                                  title={c.transportadora}
+                                  ) : null}
+                                  {c.comentario ? (
+                                    <div className="mt-0.5 line-clamp-1 max-w-[340px] text-xs text-muted-foreground">
+                                      {c.comentario}
+                                    </div>
+                                  ) : null}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                                  {n2(c.toneladas)} t
+                                  {cat === "Gordura" && c.quantidade ? (
+                                    <div className="text-xs text-muted-foreground">
+                                      {n2(c.quantidade)} {c.unidade}
+                                    </div>
+                                  ) : null}
+                                  {(() => {
+                                    const x = palletDe(c);
+                                    if (!x) return null;
+                                    if ("semRegra" in x)
+                                      return (
+                                        <div className="text-[11px] text-[#B3261E]">
+                                          sem regra de paletização
+                                        </div>
+                                      );
+                                    return (
+                                      <div
+                                        className={`max-w-[220px] whitespace-normal text-[11px] font-medium ${
+                                          x.p.sobra ? "text-[#B45309]" : "text-[#1F6B35]"
+                                        }`}
+                                        title={`${x.porPallet} ${c.unidade || "un"} por pallet`}
+                                      >
+                                        {x.texto}
+                                      </div>
+                                    );
+                                  })()}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5">
+                                  {c.transportadora ? (
+                                    <span
+                                      className="block max-w-[240px] truncate"
+                                      title={c.transportadora}
+                                    >
+                                      {c.transportadora}
+                                    </span>
+                                  ) : (
+                                    <span className="text-xs text-[#B3261E]">a definir</span>
+                                  )}
+                                </td>
+                                <td
+                                  className="whitespace-nowrap px-3 py-2.5"
+                                  title={`Programado em ${dataHora(c.criadoEm)}${
+                                    c.criadoPorEmail ? ` por ${c.criadoPorEmail}` : ""
+                                  }`}
                                 >
-                                  {c.transportadora}
-                                </span>
-                              ) : (
-                                <span className="text-xs text-[#B3261E]">a definir</span>
-                              )}
-                            </td>
-                            <td
-                              className="whitespace-nowrap px-3 py-2.5"
-                              title={`Programado em ${dataHora(c.criadoEm)}${
-                                c.criadoPorEmail ? ` por ${c.criadoPorEmail}` : ""
-                              }`}
-                            >
-                              <Situ sit={c.situacao} />
-                              {c.situacao === "carregado" && c.carregadoEm ? (
-                                <span className="ml-1 text-xs text-muted-foreground">
-                                  {dataBR(diaDe(c.carregadoEm)).slice(0, 5)}
-                                </span>
-                              ) : null}
-                              {atrasada ? (
-                                <div className="text-[11px] font-semibold text-[#B3261E]">
-                                  atrasada
-                                </div>
-                              ) : c.situacao === "suspenso" ? (
-                                <div className="text-[11px] text-[#5B3A8C]">cliente suspendeu</div>
-                              ) : c.reprogramadaDe && pendente(c) ? (
-                                <div className="text-[11px] text-muted-foreground">
-                                  era {dataBR(c.reprogramadaDe).slice(0, 5)}
-                                </div>
-                              ) : null}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">
-                              {c.nf || <span className="text-muted-foreground/50">—</span>}
-                            </td>
-                            <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">
-                              {c.dataEntrega ? dataBR(c.dataEntrega).slice(0, 5) : ""}
-                            </td>
-                            <td
-                              className="px-3 py-2.5 text-right"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              {podeEditar && pendente(c) ? (
-                                <button
-                                  type="button"
-                                  title="Marcar como carregado"
-                                  className="rounded-md p-1 text-muted-foreground opacity-0 transition hover:bg-[#E3F1E4] hover:text-[#1F6B35] group-hover:opacity-100"
-                                  onClick={() => mudar([c.id], "carregado")}
+                                  <Situ sit={c.situacao} />
+                                  {c.situacao === "carregado" && c.carregadoEm ? (
+                                    <span className="ml-1 text-xs text-muted-foreground">
+                                      {dataBR(diaDe(c.carregadoEm)).slice(0, 5)}
+                                    </span>
+                                  ) : null}
+                                  {atrasada ? (
+                                    <div className="text-[11px] font-semibold text-[#B3261E]">
+                                      atrasada
+                                    </div>
+                                  ) : c.situacao === "suspenso" ? (
+                                    <div className="text-[11px] text-[#5B3A8C]">
+                                      cliente suspendeu
+                                    </div>
+                                  ) : c.reprogramadaDe && pendente(c) ? (
+                                    <div className="text-[11px] text-muted-foreground">
+                                      era {dataBR(c.reprogramadaDe).slice(0, 5)}
+                                    </div>
+                                  ) : null}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">
+                                  {c.nf || <span className="text-muted-foreground/50">—</span>}
+                                </td>
+                                <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">
+                                  {c.dataEntrega ? dataBR(c.dataEntrega).slice(0, 5) : ""}
+                                </td>
+                                <td
+                                  className="px-3 py-2.5 text-right"
+                                  onClick={(e) => e.stopPropagation()}
                                 >
-                                  <Check className="h-4 w-4" />
-                                </button>
-                              ) : null}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </Fragment>
-                  );
-                })}
-              </tbody>
-            </table>
+                                  {podeEditar && pendente(c) ? (
+                                    <button
+                                      type="button"
+                                      title="Marcar como carregado"
+                                      className="rounded-md p-1 text-muted-foreground opacity-0 transition hover:bg-[#E3F1E4] hover:text-[#1F6B35] group-hover:opacity-100"
+                                      onClick={() => mudar([c.id], "carregado")}
+                                    >
+                                      <Check className="h-4 w-4" />
+                                    </button>
+                                  ) : null}
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </Fragment>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
           </div>
-        )}
+        </div>
 
         {/* ações em lote */}
         {podeEditar && idsSel.length ? (
@@ -1030,7 +1085,7 @@ function ProximosDias({
 }) {
   const lista = Array.from({ length: 7 }, (_, i) => somaDias(hoje, i));
   return (
-    <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-7">
+    <div className="grid grid-cols-3 gap-1.5 sm:grid-cols-4 lg:grid-cols-7">
       {lista.map((d) => {
         const l = cargas.filter((c) => c.dataCarregamento === d && pendente(c));
         const t = l.reduce((s, c) => s + c.toneladas, 0);
@@ -1047,12 +1102,12 @@ function ProximosDias({
             title={porTransp || "Nenhuma carga"}
             onClick={() => onDia(d)}
             className={
-              "rounded-xl border bg-card px-3 py-2.5 text-left transition-shadow hover:shadow-md " +
+              "rounded-lg border bg-card px-2 py-1.5 text-left transition-shadow hover:shadow-sm " +
               (ativo ? "border-primary ring-1 ring-primary" : "") +
               (chamar && !ativo ? " border-[#E8A33D]" : "")
             }
           >
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex items-center justify-between text-[11px]">
               <span
                 className={
                   d === hoje ? "font-bold text-[#1F6B35]" : "font-semibold text-muted-foreground"
@@ -1060,23 +1115,126 @@ function ProximosDias({
               >
                 {d === hoje ? "Hoje" : diaSemana(d)} {dataBR(d).slice(0, 5)}
               </span>
-              {chamar ? <Phone className="h-3.5 w-3.5 text-[#C77C0E]" /> : null}
+              {chamar ? <Phone className="h-3 w-3 text-[#C77C0E]" /> : null}
             </div>
-            <div className="mt-1 flex items-baseline gap-1">
-              <span className="text-xl font-bold tabular-nums text-secondary-foreground">
+            <div className="flex items-baseline gap-1">
+              <span className="text-base font-bold tabular-nums leading-tight text-secondary-foreground">
                 {l.length}
               </span>
-              <span className="text-xs text-muted-foreground">
-                {l.length === 1 ? "veículo" : "veículos"}
+              <span className="text-[10px] text-muted-foreground">
+                {l.length === 1 ? "veíc." : "veíc."}
               </span>
             </div>
-            <div className="text-[11px] text-muted-foreground">
+            <div className="text-[10px] leading-tight text-muted-foreground">
               {l.length ? `${Math.round(t)} t${pal != null ? ` · ${nPal(pal)}` : ""}` : "—"}
               {chamar ? <span className="ml-1 font-semibold text-[#C77C0E]">· chamar</span> : null}
             </div>
           </button>
         );
       })}
+    </div>
+  );
+}
+
+/* --------------------- coluna lateral: clientes programados --------------------- */
+
+/** Lista recolhível dos clientes programados; clicar filtra a tabela por cliente. */
+function ListaClientes({
+  clientes,
+  sel,
+  aberto,
+  onSel,
+  onToggle,
+}: {
+  clientes: { cliente: string; n: number; t: number }[];
+  sel: string;
+  aberto: boolean;
+  onSel: (c: string) => void;
+  onToggle: () => void;
+}) {
+  const [busca, setBusca] = useState("");
+  const lista = busca.trim()
+    ? clientes.filter((c) => c.cliente.toLowerCase().includes(busca.trim().toLowerCase()))
+    : clientes;
+
+  if (!aberto)
+    return (
+      <button
+        type="button"
+        onClick={onToggle}
+        title="Mostrar clientes programados"
+        className="flex shrink-0 flex-col items-center gap-2 rounded-xl border bg-card px-1.5 py-2 text-muted-foreground hover:text-secondary-foreground"
+      >
+        <ChevronRight className="h-4 w-4" />
+        <Users className="h-4 w-4" />
+        <span className="text-[11px] font-semibold [writing-mode:vertical-rl]">
+          Clientes ({clientes.length})
+        </span>
+        {sel ? <span className="h-1.5 w-1.5 rounded-full bg-primary" /> : null}
+      </button>
+    );
+
+  return (
+    <div className="sticky top-2 w-52 shrink-0 self-start rounded-xl border bg-card lg:w-60">
+      <div className="flex items-center gap-1.5 border-b px-2.5 py-2">
+        <Users className="h-3.5 w-3.5 text-muted-foreground" />
+        <span className="text-xs font-semibold">Clientes ({clientes.length})</span>
+        <button
+          type="button"
+          onClick={onToggle}
+          title="Recolher"
+          className="ml-auto rounded-md p-0.5 text-muted-foreground hover:text-secondary-foreground"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+      </div>
+      {clientes.length > 8 ? (
+        <div className="px-2 pt-2">
+          <Input
+            className="h-7 text-xs"
+            placeholder="Filtrar cliente…"
+            value={busca}
+            onChange={(e) => setBusca(e.target.value)}
+          />
+        </div>
+      ) : null}
+      <div className="max-h-[60vh] overflow-y-auto p-1.5">
+        {sel ? (
+          <button
+            type="button"
+            onClick={() => onSel(sel)}
+            className="mb-1 flex w-full items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-primary hover:bg-secondary"
+          >
+            <X className="h-3 w-3" /> limpar filtro
+          </button>
+        ) : null}
+        {lista.length ? (
+          lista.map((c) => {
+            const ativo = c.cliente === sel;
+            return (
+              <button
+                key={c.cliente}
+                type="button"
+                onClick={() => onSel(c.cliente)}
+                title={c.cliente}
+                className={
+                  "flex w-full items-center gap-2 rounded-md px-2 py-1 text-left text-xs transition-colors " +
+                  (ativo ? "bg-primary/10 font-semibold text-primary" : "hover:bg-secondary")
+                }
+              >
+                <span className="min-w-0 flex-1 truncate">{c.cliente}</span>
+                <span className="shrink-0 tabular-nums text-[10px] text-muted-foreground">
+                  {c.n} · {Math.round(c.t)}t
+                </span>
+              </button>
+            );
+          })
+        ) : (
+          <p className="px-2 py-3 text-center text-[11px] text-muted-foreground">
+            {clientes.length ? "Nenhum cliente com esse filtro." : "Nenhum cliente programado."}
+          </p>
+        )}
+      </div>
     </div>
   );
 }
@@ -1691,7 +1849,7 @@ function EditarCarga({
                 }
               />
             </Campo>
-            <Campo label="Autorização de carregamento">
+            <Campo label="Ordem de carregamento">
               <select
                 className="h-9 w-full rounded-md border bg-background px-2 text-sm"
                 value={f.ordemId ?? ""}
