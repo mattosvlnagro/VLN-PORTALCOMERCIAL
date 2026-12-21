@@ -4,7 +4,8 @@
  */
 import type { StatusCadencia, VeiculoCadencia } from "./cadencia.functions";
 import type { Ordem } from "./ordens.functions";
-import { resumido } from "./produto-resumo";
+import { kgDoItem, resumido } from "./produto-resumo";
+import { resumoPallets, type BuscaRegra, type ItemPallet } from "./paletizacao";
 
 export interface InfoStatus {
   label: string;
@@ -230,4 +231,58 @@ export const destinosVeiculo = (v: VeiculoCadencia, ordens: Ordem[]) => {
   return destinos.length
     ? destinos.map((d) => (d.local ? `${d.cliente} (${d.local})` : d.cliente)).join(" · ")
     : v.destino;
+};
+
+/* --------------------- capacidade gerada nas ordens (t e pallets) --------------------- */
+
+export interface CargaResumo {
+  toneladas: number;
+  paletes: number;
+  temOrdem: boolean;
+}
+
+/** Toneladas e pallets que as ordens de carregamento do veículo geraram (sem as canceladas). */
+export function cargaResumoOrdens(
+  ordens: Ordem[],
+  pesos: Record<string, number>,
+  regra?: BuscaRegra,
+): CargaResumo {
+  let kg = 0;
+  let temItem = false;
+  const itens: ItemPallet[] = [];
+  for (const o of ordens) {
+    if (o.status === "cancelada") continue;
+    for (const c of o.cargas)
+      for (const i of c.itens) {
+        temItem = true;
+        const q = Number(i.quantidade) || 0;
+        const tab =
+          pesos[i.produtoCodigo] ?? pesos[i.produtoCodigo.replace(/\D/g, "").padStart(8, "0")];
+        // valor alto (q*1e6) desliga a heurística de "kg lançado como TON"
+        kg += kgDoItem(i.produtoCodigo, i.produto, i.unidade, q, q * 1e6, tab);
+        itens.push({
+          produtoCodigo: i.produtoCodigo,
+          produto: i.produto,
+          unidade: i.unidade,
+          quantidade: q,
+        });
+      }
+  }
+  const r = regra ? resumoPallets(itens, regra) : null;
+  return { toneladas: kg / 1000, paletes: r ? r.cheios + r.fracao : 0, temOrdem: temItem };
+}
+
+/** "32,5 t · 14 plt" a partir das ordens; vazio se não houver ordem. */
+export const textoCapacidadeOrdens = (
+  ordens: Ordem[],
+  pesos: Record<string, number>,
+  regra?: BuscaRegra,
+): string => {
+  const c = cargaResumoOrdens(ordens, pesos, regra);
+  if (!c.temOrdem) return "";
+  const t = c.toneladas
+    ? `${c.toneladas.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} t`
+    : "";
+  const p = c.paletes ? `${c.paletes} plt` : "";
+  return [t, p].filter(Boolean).join(" · ");
 };

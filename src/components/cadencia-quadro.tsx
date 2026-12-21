@@ -24,13 +24,19 @@ import {
   infoStatus,
   cargaDasOrdens,
   textoProduto,
+  textoCapacidadeOrdens,
+  dataCurta,
   diaHora,
   duracao,
+  hora,
   horariosVeiculo,
   horas,
   num,
+  produtosVeiculo,
+  destinosVeiculo,
   proximo,
 } from "@/lib/cadencia-ui";
+import type { BuscaRegra } from "@/lib/paletizacao";
 
 interface Coluna {
   chave: string;
@@ -98,6 +104,8 @@ export function QuadroCadencia({
   semCheckin = false,
   podeEditar = false,
   ocupadoId = "",
+  pesos = {},
+  regra,
   onAbrir,
   onEditar,
   onMudar,
@@ -110,6 +118,8 @@ export function QuadroCadencia({
   semCheckin?: boolean;
   podeEditar?: boolean;
   ocupadoId?: string;
+  pesos?: Record<string, number>;
+  regra?: BuscaRegra;
   onAbrir: (v: VeiculoCadencia) => void;
   onEditar?: (v: VeiculoCadencia) => void;
   onMudar?: (v: VeiculoCadencia, s: StatusCadencia) => void;
@@ -162,6 +172,8 @@ export function QuadroCadencia({
                       v={v}
                       ordens={ordens[v.id] ?? []}
                       cor={c.cor}
+                      pesos={pesos}
+                      regra={regra}
                       podeEditar={podeEditar}
                       ocupado={ocupadoId === v.id}
                       onAbrir={() => onAbrir(v)}
@@ -188,6 +200,8 @@ function CartaoVeiculo({
   v,
   ordens,
   cor,
+  pesos,
+  regra,
   podeEditar,
   ocupado,
   onAbrir,
@@ -198,6 +212,8 @@ function CartaoVeiculo({
   v: VeiculoCadencia;
   ordens: Ordem[];
   cor: string;
+  pesos: Record<string, number>;
+  regra: BuscaRegra | undefined;
   podeEditar: boolean;
   ocupado: boolean;
   onAbrir: () => void;
@@ -207,6 +223,10 @@ function CartaoVeiculo({
 }) {
   const prox = proximo(v);
   const carga = cargaDasOrdens(ordens);
+  // capacidade = o que a OC gerou (t · pallets); sem OC, a capacidade do veículo
+  const capTxt =
+    textoCapacidadeOrdens(ordens, pesos, regra) ||
+    (v.capacidade != null ? `${num(v.capacidade)} t` : "");
   const h = horas(v.statusEm);
   const corEspera = h >= 6 ? "text-[#B3261E]" : h >= 2 ? "text-[#8A5300]" : "text-muted-foreground";
   const semOrdem = v.movimento === "CARREGAR" && !ordens.length && v.status !== "CHECKIN";
@@ -241,9 +261,7 @@ function CartaoVeiculo({
         <LinhaCartao r="Transp." v={v.transportadora} />
         {carga.produtos.length ? (
           <div>
-            <dt className="text-muted-foreground">
-              Produtos{v.capacidade != null ? ` · cap. ${num(v.capacidade)} t` : ""}:
-            </dt>
+            <dt className="text-muted-foreground">Produtos{capTxt ? ` · ${capTxt}` : ""}:</dt>
             {carga.produtos.map((p) => (
               <dd
                 key={`${p.codigo}${p.unidade}`}
@@ -259,11 +277,7 @@ function CartaoVeiculo({
             ))}
           </div>
         ) : (
-          <LinhaCartao
-            r="Produto"
-            v={`${v.produto || "—"}${v.capacidade != null ? ` · ${num(v.capacidade)} t` : ""}`}
-            forte
-          />
+          <LinhaCartao r="Produto" v={`${v.produto || "—"}${capTxt ? ` · ${capTxt}` : ""}`} forte />
         )}
         {carga.destinos.length ? (
           <div>
@@ -300,21 +314,35 @@ function CartaoVeiculo({
       </dl>
       {ordens.length ? (
         <div className="mt-1.5 flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()}>
-          {ordens.map((o) => (
-            <button
-              key={o.id}
-              type="button"
-              onClick={() => onImprimir(o)}
-              title={`Ordem #${o.numero} gerada ${diaHora(o.criadoEm)} · clique para imprimir`}
-              className={
-                "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold hover:bg-secondary " +
-                (o.status === "cancelada" ? "line-through opacity-60" : "")
-              }
-            >
-              <FileDown className="h-3 w-3" />
-              OC #{o.numero}
-            </button>
-          ))}
+          {ordens.map((o) => {
+            const rot =
+              o.status === "aberta"
+                ? "Aberta"
+                : o.status === "carregada"
+                  ? "Carregada"
+                  : "Cancelada";
+            const cor =
+              o.status === "carregada"
+                ? "border-[#1F8A43] bg-[#E3F3E7] text-[#1F6B35]"
+                : o.status === "cancelada"
+                  ? "border-[#B3261E] bg-[#FBE4E2] text-[#B3261E] line-through"
+                  : "border-[#B88A00] bg-[#FBF5DC] text-[#8A6A00]";
+            return (
+              <button
+                key={o.id}
+                type="button"
+                onClick={() => onImprimir(o)}
+                title={`Ordem #${o.numero} · ${rot} · gerada ${diaHora(o.criadoEm)} · clique para imprimir`}
+                className={
+                  "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold hover:brightness-95 " +
+                  cor
+                }
+              >
+                <FileDown className="h-3 w-3" />
+                OC #{o.numero} · {rot}
+              </button>
+            );
+          })}
         </div>
       ) : semOrdem ? (
         <p className="mt-1.5 text-[11px] font-medium text-[#B3261E]">Sem ordem de carregamento</p>
@@ -371,6 +399,125 @@ function LinhaCartao({ r, v, forte }: { r: string; v: string; forte?: boolean })
       <dd className={"truncate " + (forte ? "font-semibold text-foreground" : "")} title={v}>
         {v || "—"}
       </dd>
+    </div>
+  );
+}
+
+/**
+ * Visualização em lista (uma linha por placa), no mesmo formato da planilha de pátio:
+ * placa, motorista, transportadora, cap., identificação da carga e check-in/status.
+ */
+export function ListaCadencia({
+  veiculos,
+  ordens,
+  carregando,
+  pesos = {},
+  regra,
+  onAbrir,
+}: {
+  veiculos: VeiculoCadencia[];
+  ordens: Record<string, Ordem[]>;
+  carregando?: boolean;
+  pesos?: Record<string, number>;
+  regra?: BuscaRegra;
+  onAbrir?: (v: VeiculoCadencia) => void;
+}) {
+  if (carregando && !veiculos.length)
+    return <p className="p-4 text-sm text-muted-foreground">Carregando…</p>;
+  if (!veiculos.length) return <p className="p-4 text-sm text-muted-foreground">Nenhum veículo.</p>;
+  const th = "border px-2 py-1.5 text-left font-semibold whitespace-nowrap";
+  const td = "border px-2 py-1.5 align-middle";
+  return (
+    <div className="overflow-x-auto rounded-xl border bg-card">
+      <table className="w-full border-collapse text-xs">
+        <thead>
+          <tr className="bg-secondary/70 text-[11px] uppercase tracking-wide text-muted-foreground">
+            <th className="border px-2 py-1" colSpan={4} />
+            <th className="border px-2 py-1 text-center font-semibold" colSpan={5}>
+              Identificação da carga
+            </th>
+            <th className="border px-2 py-1 text-center font-semibold" colSpan={3}>
+              Check-in pátio
+            </th>
+          </tr>
+          <tr className="bg-secondary/40 text-[11px] uppercase tracking-wide text-muted-foreground">
+            <th className={th}>Placa</th>
+            <th className={th}>Motorista</th>
+            <th className={th}>Transportadora</th>
+            <th className={th + " text-right"}>Cap. (OC)</th>
+            <th className={th}>Empresa</th>
+            <th className={th}>Movimento</th>
+            <th className={th}>Produto</th>
+            <th className={th}>Destino</th>
+            <th className={th}>Operação</th>
+            <th className={th}>Data</th>
+            <th className={th}>Hora</th>
+            <th className={th}>Status</th>
+          </tr>
+        </thead>
+        <tbody>
+          {veiculos.map((v) => {
+            const s = infoStatus(v.status, v.movimento);
+            const prod = produtosVeiculo(v, ordens[v.id] ?? []) || "—";
+            const dest = destinosVeiculo(v, ordens[v.id] ?? []) || "—";
+            const capOC =
+              textoCapacidadeOrdens(ordens[v.id] ?? [], pesos, regra) ||
+              (v.capacidade != null ? `${num(v.capacidade)} t` : "—");
+            return (
+              <tr
+                key={v.id}
+                className={
+                  "hover:bg-secondary/40 " +
+                  (onAbrir ? "cursor-pointer " : "") +
+                  (v.status === "CANCELADO" ? "opacity-60" : "")
+                }
+                onClick={() => onAbrir?.(v)}
+              >
+                <td className={td + " whitespace-nowrap font-mono font-semibold"}>
+                  {v.placa || "—"}
+                </td>
+                <td className={td}>{v.motorista || "—"}</td>
+                <td className={td}>{v.transportadora || "—"}</td>
+                <td className={td + " whitespace-nowrap text-right tabular-nums"}>{capOC}</td>
+                <td className={td + " whitespace-nowrap text-center"}>{v.empresa || "—"}</td>
+                <td className={td + " whitespace-nowrap"}>
+                  {v.movimento === "CARREGAR" ? "Carregar" : "Descarregar"}
+                </td>
+                <td className={td}>
+                  <span className="block max-w-[220px] truncate" title={prod}>
+                    {prod}
+                  </span>
+                </td>
+                <td className={td}>
+                  <span className="block max-w-[220px] truncate" title={dest}>
+                    {dest}
+                  </span>
+                </td>
+                <td
+                  className={
+                    td +
+                    " whitespace-nowrap font-semibold " +
+                    (v.operacao === "VENDA"
+                      ? "text-[#B3261E]"
+                      : v.operacao === "COMPRA"
+                        ? "text-[#0E7490]"
+                        : "")
+                  }
+                >
+                  {v.operacao || "—"}
+                </td>
+                <td className={td + " whitespace-nowrap tabular-nums"}>
+                  {dataCurta(v.checkin) || "—"}
+                </td>
+                <td className={td + " whitespace-nowrap tabular-nums"}>{hora(v.checkin) || "—"}</td>
+                <td className={td + " whitespace-nowrap"}>
+                  <Selo tom={s.tom}>{s.curto.toUpperCase()}</Selo>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
     </div>
   );
 }

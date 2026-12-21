@@ -775,7 +775,7 @@ function Pagina() {
 
   return (
     <PageGuard page="wk_pedidos">
-      <div className="space-y-4">
+      <div className="space-y-3">
         <PageHeader
           title="Pedidos"
           subtitle="Pedidos de venda do WK Radar: saldos, entregas, paletização e mapa"

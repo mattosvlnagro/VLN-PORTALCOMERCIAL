@@ -86,7 +86,7 @@ function Pagina() {
 
   return (
     <PageGuard page="wk_relatorios">
-      <div className="space-y-4">
+      <div className="space-y-3">
         <PageHeader
           title="Relatórios avançados"
           subtitle="Editor SQL sobre os dados do WK · somente consulta (SELECT), nada é alterado no WK"
@@ -151,7 +151,7 @@ function Pagina() {
             </div>
           </Painel>
 
-          <div className="min-w-0 space-y-4">
+          <div className="min-w-0 space-y-3">
             <Painel
               title="Consulta"
               subtitle="SQL do SQLite (SELECT / WITH, JOIN, GROUP BY, funções de data e texto). Ctrl+Enter executa."

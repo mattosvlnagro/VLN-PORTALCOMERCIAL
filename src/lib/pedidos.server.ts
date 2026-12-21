@@ -254,6 +254,29 @@ const somaDias = (iso: string, d: number) =>
 
 /* ------------------------------ busca ------------------------------ */
 
+// Nomes de cliente inseridos manualmente no Supabase (tabela cliente_nomes).
+// Fallback para quando o WK não devolve o nome. Guarda por 1 minuto.
+let cacheNomesManuais: { ate: number; v: Map<string, { nome: string; cnpj: string }> } | null =
+  null;
+async function nomesManuais(): Promise<Map<string, { nome: string; cnpj: string }>> {
+  if (cacheNomesManuais && cacheNomesManuais.ate > Date.now()) return cacheNomesManuais.v;
+  try {
+    const { sbDoUsuario } = await import("./supabase-usuario.server");
+    const { sb } = await sbDoUsuario();
+    const { data, error } = await sb.from("cliente_nomes").select("cliente_id, nome, cnpj");
+    if (error) throw error;
+    const v = new Map<string, { nome: string; cnpj: string }>();
+    for (const r of (data ?? []) as Record<string, unknown>[]) {
+      const id = String(r["cliente_id"] ?? "");
+      if (id) v.set(id, { nome: String(r["nome"] ?? ""), cnpj: String(r["cnpj"] ?? "") });
+    }
+    cacheNomesManuais = { ate: Date.now() + 60_000, v };
+    return v;
+  } catch {
+    return cacheNomesManuais?.v ?? new Map();
+  }
+}
+
 export async function buscarPedidos(
   inicio: string,
   fim: string,
@@ -323,10 +346,13 @@ export async function buscarPedidos(
     );
   }
 
+  const manuais = await nomesManuais();
+
   const hoje = isoHoje();
   const pedidos = unicos
     .map((p): PedidoLinha => {
       const c = clientes.get(p.idCliente ?? "");
+      const man = manuais.get(p.idCliente ?? "");
       const itens = (p.itens ?? []).map((i): PedidoItemLinha => {
         const pr = produtos.get(i.produtoServico?.id ?? "");
         const un = unidades.get(i.idUnidadeVenda ?? "");
@@ -379,8 +405,12 @@ export async function buscarPedidos(
         aberto,
         clienteId: p.idCliente ?? "",
         cliente:
-          nome(c) || clienteWk(p.idCliente)?.nome || nomesHistorico.get(p.idCliente ?? "") || "",
-        cnpj: c?.cpfCnpj || clienteWk(p.idCliente)?.cnpj || "",
+          nome(c) ||
+          clienteWk(p.idCliente)?.nome ||
+          man?.nome ||
+          nomesHistorico.get(p.idCliente ?? "") ||
+          "",
+        cnpj: c?.cpfCnpj || clienteWk(p.idCliente)?.cnpj || man?.cnpj || "",
         ...(() => {
           const e = enderecoWk(c?.codigo || clienteWk(p.idCliente)?.codigo);
           return {

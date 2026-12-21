@@ -103,3 +103,143 @@ export const descobrirBaseWk = createServerFn({ method: "GET" }).handler(async (
   const { wkDescobrirBase } = await import("./wk.server");
   return wkDescobrirBase();
 });
+
+/**
+ * Ambiente SOAP (somente consulta): lê um pedido com itens, liberações e apontamentos usando o
+ * login do próprio funcionário. A senha vem do navegador só nesta chamada e não é guardada.
+ */
+export const lerPedidoSoapWk = createServerFn({ method: "POST" })
+  .inputValidator(
+    (input: { usuario: string; senha: string; base?: string; guid?: string; codigo: string }) => ({
+      usuario: String(input?.usuario ?? "").trim(),
+      senha: String(input?.senha ?? ""),
+      base: String(input?.base ?? "").trim(),
+      guid: String(input?.guid ?? "").trim(),
+      codigo: String(input?.codigo ?? "")
+        .trim()
+        .replace(/[^0-9A-Za-z-]/g, ""),
+    }),
+  )
+  .handler(async ({ data }) => {
+    await exigeAdmin();
+    if (!data.usuario || !data.senha) throw new Error("Informe o usuário e a senha do WK.");
+    if (!data.codigo) throw new Error("Informe o número do pedido.");
+    const { wkSoapConsulta } = await import("./wk.server");
+    const t0 = Date.now();
+    // ordem alfabética dos campos (exigência do WCF)
+    const filtro =
+      "<c:BuscarApontamentos>true</c:BuscarApontamentos>" +
+      "<c:BuscarDadosInfoPlus>true</c:BuscarDadosInfoPlus>" +
+      "<c:BuscarItemPedido>true</c:BuscarItemPedido>" +
+      "<c:BuscarLiberacoes>true</c:BuscarLiberacoes>" +
+      "<c:BuscarParcelaPagamento>true</c:BuscarParcelaPagamento>" +
+      "<c:BuscarRateioEmpresarial>true</c:BuscarRateioEmpresarial>" +
+      `<c:CodigoPedido>${data.codigo}</c:CodigoPedido>`;
+    const xml = await wkSoapConsulta("Comercial", "BuscarPedidos", filtro, {
+      usuario: data.usuario,
+      senha: data.senha,
+      base: data.base,
+      guid: data.guid,
+    });
+    return { ms: Date.now() - t0, tamanho: xml.length, xml: xml.slice(0, 400_000) };
+  });
+
+/**
+ * Ambiente SOAP — GRAVAÇÃO (liberar, alterar quantidade, duplicar, cancelar) com o login do
+ * funcionário. Só administrador; trava por pedido em WK_ESCRITA_PEDIDOS; `simular` não envia nada.
+ */
+export const gravarPedidoSoapWk = createServerFn({ method: "POST" })
+  .inputValidator(
+    (input: {
+      usuario: string;
+      senha: string;
+      base?: string;
+      guid?: string;
+      codigo: string;
+      simular: boolean;
+      acao: import("./wk-escrita.server").AcaoPedido;
+    }) => ({
+      usuario: String(input?.usuario ?? "").trim(),
+      senha: String(input?.senha ?? ""),
+      base: String(input?.base ?? "").trim(),
+      guid: String(input?.guid ?? "").trim(),
+      codigo: String(input?.codigo ?? "")
+        .trim()
+        .replace(/[^0-9A-Za-z-]/g, ""),
+      simular: input?.simular !== false,
+      acao: input?.acao,
+    }),
+  )
+  .handler(async ({ data }) => {
+    await exigeAdmin();
+    if (!data.usuario || !data.senha) throw new Error("Informe o usuário e a senha do WK.");
+    if (!data.codigo) throw new Error("Informe o número do pedido.");
+    const a = data.acao;
+    if (!a || !["quantidade", "adicionar", "duplicar", "cancelar", "desfazer"].includes(a.tipo))
+      throw new Error("Ação inválida.");
+    if (a.tipo === "desfazer") {
+      const okAttrs = /^(?:\s*xmlns:[\w.-]+="[^"<>&]*")+\s*$/.test(String(a.attrs ?? ""));
+      if (!okAttrs || typeof a.anterior !== "string" || a.anterior.length > 3_000_000)
+        throw new Error("Estado anterior inválido.");
+    }
+    const { gravarPedidoSoap } = await import("./wk-escrita.server");
+    return gravarPedidoSoap(data.codigo, a, data.simular, {
+      usuario: data.usuario,
+      senha: data.senha,
+      base: data.base,
+      guid: data.guid,
+    });
+  });
+
+/**
+ * Ambiente SOAP — lotes com saldo de um produto (Estoque.BuscarSaldos, somente consulta),
+ * para escolher o lote ao liberar. Usa o login do funcionário.
+ */
+export const lotesDisponiveisSoapWk = createServerFn({ method: "POST" })
+  .inputValidator(
+    (input: {
+      usuario: string;
+      senha: string;
+      base?: string;
+      guid?: string;
+      codigoItem: string;
+    }) => ({
+      usuario: String(input?.usuario ?? "").trim(),
+      senha: String(input?.senha ?? ""),
+      base: String(input?.base ?? "").trim(),
+      guid: String(input?.guid ?? "").trim(),
+      codigoItem: String(input?.codigoItem ?? "")
+        .trim()
+        .replace(/[^0-9A-Za-z._-]/g, ""),
+    }),
+  )
+  .handler(async ({ data }) => {
+    await exigeAdmin();
+    if (!data.usuario || !data.senha) throw new Error("Informe o usuário e a senha do WK.");
+    if (!data.codigoItem) throw new Error("Item sem código de produto.");
+    const { wkSoapConsulta } = await import("./wk.server");
+    const nsE = "http://schemas.datacontract.org/2004/07/WCF.Server.Areas.Empresarial";
+    const prod = `<c:DefinicaoProdutos xmlns:e="${nsE}"><e:DefinicaoProduto><e:Codigo>${data.codigoItem}</e:Codigo></e:DefinicaoProduto></c:DefinicaoProdutos><c:EstoqueProprio>true</c:EstoqueProprio>`;
+    const cred = { usuario: data.usuario, senha: data.senha, base: data.base, guid: data.guid };
+    // o WK devolve saldo por lote conforme o filtro: tenta do mais simples ao mais completo
+    // até aparecer algum saldo com lote (ordem alfabética dos campos, exigência do WCF)
+    const tentativas = [
+      `${prod}<c:TipoProducao>TODOS</c:TipoProducao>`,
+      `${prod}<c:Lotes><c:FiltroLote/></c:Lotes><c:TipoProducao>TODOS</c:TipoProducao>`,
+      `${prod}<c:ListarProdutosSubordinados>true</c:ListarProdutosSubordinados><c:Lotes><c:FiltroLote/></c:Lotes><c:TipoProducao>TODOS</c:TipoProducao>`,
+    ];
+    let xml = "";
+    const erros: string[] = [];
+    for (const f of tentativas) {
+      try {
+        xml = await wkSoapConsulta("Estoque", "BuscarSaldos", f, cred);
+      } catch (e) {
+        erros.push(e instanceof Error ? e.message : String(e));
+        continue;
+      }
+      if (/<Lote>\s*<[^/]/.test(xml) || /<NumeroLote>[^<]+<\/NumeroLote>/.test(xml)) break;
+    }
+    if (!xml) throw new Error(erros.join(" | ") || "O WK não respondeu.");
+    xml = `${erros.length ? `<!-- tentativas com erro: ${erros.join(" | ").replace(/--/g, "-")} -->` : ""}${xml}`;
+    return { xml: xml.slice(0, 400_000) };
+  });

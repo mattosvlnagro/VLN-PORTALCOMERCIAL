@@ -134,8 +134,20 @@ export async function wkGet<T = unknown>(
 
 /* ------------------------------ Serviços WCF (SOAP) ------------------------------ */
 
-const soapBase = () =>
-  (env("WK_SOAP_URL") || env("WK_API_URL")).replace(/\/+$/, "").replace(/\/Areas\/.*$/i, "");
+const soapBase = () => {
+  const u = (env("WK_SOAP_URL") || env("WK_API_URL"))
+    .replace(/\/+$/, "")
+    .replace(/\/Areas\/.*$/i, "");
+  // Sem WK_SOAP_URL, o endereço da Radar.API não serve (dá 404): usa o mesmo servidor + /RadarWebWebServices.
+  if (u && !/\/RadarWebWebServices$/i.test(u)) {
+    try {
+      return `${new URL(u).origin}/RadarWebWebServices`;
+    } catch {
+      return u;
+    }
+  }
+  return u;
+};
 const svcUrl = (svc: string) => `${soapBase()}/Areas/${svc}/${svc}.svc`;
 
 // só operações de consulta
@@ -160,19 +172,35 @@ export async function wkSoapOperacoes(svc: string): Promise<string[]> {
 }
 
 /** Chama uma operação de CONSULTA. `filtro` = XML interno do filtro (prefixo c: = namespace da área). */
-export async function wkSoapConsulta(svc: string, op: string, filtro = ""): Promise<string> {
+export interface CredencialSoap {
+  usuario: string;
+  senha: string;
+  base?: string;
+  guid?: string;
+}
+
+/**
+ * Chama uma operação de CONSULTA. Sem `cred`, usa o usuário do .env; com `cred`, usa o
+ * login do próprio funcionário (a senha só existe nesta chamada: não é guardada nem registrada).
+ */
+export async function wkSoapConsulta(
+  svc: string,
+  op: string,
+  filtro = "",
+  cred?: CredencialSoap,
+): Promise<string> {
   const nome = svc.replace(/[^A-Za-z]/g, "");
   const oper = op.replace(/[^A-Za-z]/g, "");
   if (!CONSULTA.test(oper) || PROIBIDO.test(oper))
     throw new Error(`Operação bloqueada (somente consulta): ${oper}`);
   // o SOAP não aceita usuário "Sistema" da Radar.API: pode ter usuário próprio
-  const usuario = env("WK_SOAP_USUARIO") || env("WK_USUARIO");
-  const senha = env("WK_SOAP_SENHA") || env("WK_SENHA");
+  const usuario = cred ? cred.usuario : env("WK_SOAP_USUARIO") || env("WK_USUARIO");
+  const senha = cred ? cred.senha : env("WK_SOAP_SENHA") || env("WK_SENHA");
   if (!soapBase() || !usuario || !senha)
     throw new Error("Integração SOAP do WK não configurada (.env).");
   const nsE = "http://schemas.datacontract.org/2004/07/WCF.Server.Areas.Empresarial";
   const nsC = `http://schemas.datacontract.org/2004/07/WCF.Server.Areas.${nome}`;
-  const login = `<tem:login xmlns:e="${nsE}"><e:Base>${esc(env("WK_BASE") || env("WK_EMPRESA"))}</e:Base><e:Guid>${esc(env("WK_GUID"))}</e:Guid><e:Senha>${esc(senha)}</e:Senha><e:Usuario>${esc(usuario)}</e:Usuario></tem:login>`;
+  const login = `<tem:login xmlns:e="${nsE}"><e:Base>${esc(cred?.base || env("WK_BASE") || env("WK_EMPRESA"))}</e:Base><e:Guid>${esc(cred?.guid || env("WK_GUID"))}</e:Guid><e:Senha>${esc(senha)}</e:Senha><e:Usuario>${esc(usuario)}</e:Usuario></tem:login>`;
   const corpo = `${login}${filtro ? `<tem:filtro xmlns:c="${nsC}">${filtro}</tem:filtro>` : ""}`;
   const r = await fetch(svcUrl(nome), {
     method: "POST", // SOAP sempre usa POST; só operações de consulta passam pelo bloqueio acima
@@ -307,4 +335,76 @@ export async function wkDescobrirBase(): Promise<{ base: string; status: number 
     }
   }
   return out;
+}
+
+/* ------------------- Escrita no WK (SOAP) — só para o Ambiente SOAP ------------------- */
+
+/** Operações de gravação liberadas, e só com o login do funcionário. */
+const ESCRITA_OK = new Set(["GravarPedido", "CancelarPedido"]);
+
+/**
+ * Envia uma operação de GRAVAÇÃO (GravarPedido/CancelarPedido) com o login do funcionário.
+ * `corpo` = XML dos parâmetros depois do login. Devolve a resposta bruta (com namespaces).
+ */
+export async function wkSoapGravacao(
+  op: string,
+  corpo: string,
+  cred: CredencialSoap,
+): Promise<string> {
+  if (!ESCRITA_OK.has(op)) throw new Error(`Operação de gravação não permitida: ${op}`);
+  if (!soapBase() || !cred.usuario || !cred.senha) throw new Error("Informe o login do WK.");
+  const nsE = "http://schemas.datacontract.org/2004/07/WCF.Server.Areas.Empresarial";
+  const login = `<tem:login xmlns:e="${nsE}"><e:Base>${esc(cred.base || env("WK_BASE") || env("WK_EMPRESA"))}</e:Base><e:Guid>${esc(cred.guid || env("WK_GUID"))}</e:Guid><e:Senha>${esc(cred.senha)}</e:Senha><e:Usuario>${esc(cred.usuario)}</e:Usuario></tem:login>`;
+  const r = await fetch(svcUrl("Comercial"), {
+    method: "POST",
+    headers: {
+      "Content-Type": "text/xml; charset=utf-8",
+      SOAPAction: `"http://tempuri.org/IComercial/${op}"`,
+    },
+    body: `<?xml version="1.0" encoding="utf-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/"><soapenv:Body><tem:${op}>${login}${corpo}</tem:${op}></soapenv:Body></soapenv:Envelope>`,
+    signal: AbortSignal.timeout(100_000),
+  });
+  const x = await r.text();
+  if (!r.ok) {
+    const limpo = x.replace(/ xmlns(:\w+)?="[^"]*"/g, "").replace(/<(\/?)\w+:/g, "<$1");
+    const mensagem = [...limpo.matchAll(/<Mensagem>([\s\S]*?)<\/Mensagem>/g)]
+      .map((m) => m[1]?.trim())
+      .filter(Boolean)
+      .join(" | ");
+    const texto =
+      mensagem ||
+      limpo
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+    throw new Error(`WK SOAP: HTTP ${r.status} — ${texto.slice(0, 1500)}`);
+  }
+  return x;
+}
+
+/** Lê um pedido completo SEM tirar os namespaces (necessário para devolvê-lo ao GravarPedido). */
+export async function wkSoapPedidoBruto(codigo: string, cred: CredencialSoap): Promise<string> {
+  if (!soapBase() || !cred.usuario || !cred.senha) throw new Error("Informe o login do WK.");
+  const nsE = "http://schemas.datacontract.org/2004/07/WCF.Server.Areas.Empresarial";
+  const nsC = "http://schemas.datacontract.org/2004/07/WCF.Server.Areas.Comercial";
+  const login = `<tem:login xmlns:e="${nsE}"><e:Base>${esc(cred.base || env("WK_BASE") || env("WK_EMPRESA"))}</e:Base><e:Guid>${esc(cred.guid || env("WK_GUID"))}</e:Guid><e:Senha>${esc(cred.senha)}</e:Senha><e:Usuario>${esc(cred.usuario)}</e:Usuario></tem:login>`;
+  const filtro = `<tem:filtro xmlns:c="${nsC}"><c:BuscarApontamentos>true</c:BuscarApontamentos><c:BuscarDadosInfoPlus>true</c:BuscarDadosInfoPlus><c:BuscarItemPedido>true</c:BuscarItemPedido><c:BuscarLiberacoes>true</c:BuscarLiberacoes><c:BuscarParcelaPagamento>true</c:BuscarParcelaPagamento><c:BuscarRateioEmpresarial>true</c:BuscarRateioEmpresarial><c:CodigoPedido>${esc(codigo)}</c:CodigoPedido></tem:filtro>`;
+  const r = await fetch(svcUrl("Comercial"), {
+    method: "POST",
+    headers: {
+      "Content-Type": "text/xml; charset=utf-8",
+      SOAPAction: `"http://tempuri.org/IComercial/BuscarPedidos"`,
+    },
+    body: `<?xml version="1.0" encoding="utf-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:tem="http://tempuri.org/"><soapenv:Body><tem:BuscarPedidos>${login}${filtro}</tem:BuscarPedidos></soapenv:Body></soapenv:Envelope>`,
+    signal: AbortSignal.timeout(100_000),
+  });
+  const x = await r.text();
+  if (!r.ok)
+    throw new Error(
+      `WK SOAP: HTTP ${r.status} — ${x
+        .replace(/<[^>]+>/g, " ")
+        .replace(/\s+/g, " ")
+        .slice(0, 800)}`,
+    );
+  return x;
 }

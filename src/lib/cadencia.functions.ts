@@ -307,8 +307,30 @@ export const salvarVeiculoCadencia = createServerFn({ method: "POST" })
           .select("id")
           .single();
     if (r.error) erroSb(r.error);
-    return { id: String(r.data?.id ?? data.id ?? "") };
+    const idVeiculo = String(r.data?.id ?? data.id ?? "");
+    if (data.status === "FINALIZADO" && idVeiculo) await finalizarOrdensDoVeiculo(sb, idVeiculo);
+    return { id: idVeiculo };
   });
+
+/**
+ * Veículo finalizado → as ordens de carregamento abertas dele passam para "carregada"
+ * (saem da lista de abertas e liberam a reserva). Não derruba a mudança de status se falhar
+ * (ex.: usuário sem permissão de edição em Ordem de carregamento).
+ */
+async function finalizarOrdensDoVeiculo(
+  sb: Awaited<ReturnType<(typeof import("./supabase-usuario.server"))["sbDoUsuario"]>>["sb"],
+  veiculoId: string,
+) {
+  try {
+    await sb
+      .from("ordens_transporte")
+      .update({ status: "carregada" })
+      .eq("veiculo_id", veiculoId)
+      .eq("status", "aberta");
+  } catch {
+    /* sem permissão: a ordem continua aberta e pode ser finalizada à mão */
+  }
+}
 
 /** Muda só o status (botões do quadro). */
 export const mudarStatusCadencia = createServerFn({ method: "POST" })
@@ -329,6 +351,7 @@ export const mudarStatusCadencia = createServerFn({ method: "POST" })
       .select("id");
     if (error) erroSb(error);
     if (!r?.length) throw new Error("Veículo não encontrado ou sem permissão para alterar.");
+    if (data.status === "FINALIZADO") await finalizarOrdensDoVeiculo(sb, data.id);
     return { ok: true };
   });
 

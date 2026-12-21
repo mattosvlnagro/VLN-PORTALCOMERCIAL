@@ -5,6 +5,7 @@ import { RefreshCw, Truck } from "lucide-react";
 import {
   CargaVeiculo,
   HorariosVeiculo,
+  ListaCadencia,
   OrdensVeiculo,
   QuadroCadencia,
 } from "@/components/cadencia-quadro";
@@ -21,6 +22,7 @@ import { cadenciaPublica, type VeiculoCadencia } from "@/lib/cadencia.functions"
 import type { Ordem } from "@/lib/ordens.functions";
 import { baixarOrdem, baixarOrdens } from "@/lib/ordem-imprimir";
 import { ATIVO, STATUS, infoStatus, conjuntoPlacas, hora, isoDia, num } from "@/lib/cadencia-ui";
+import { indiceRegras, REGRAS_PADRAO } from "@/lib/paletizacao";
 
 /**
  * Cadência pública (sem login) para a fábrica acompanhar e imprimir as ordens.
@@ -39,7 +41,9 @@ function Pagina() {
   const q = useQuery({
     queryKey: ["cadencia-publica", token],
     queryFn: () => cadenciaPublica({ data: { token } }),
-    refetchInterval: 30_000,
+    refetchInterval: 60_000,
+    refetchIntervalInBackground: true,
+    refetchOnWindowFocus: true,
     retry: 1,
   });
   const [, setTick] = useState(0);
@@ -49,10 +53,25 @@ function Pagina() {
   }, []);
   const [aberto, setAberto] = useState<string | null>(null);
   const [erroPdf, setErroPdf] = useState("");
+  const [vista, setVista] = useState<"quadro" | "lista">("quadro");
 
   const veiculos = useMemo(() => q.data?.veiculos ?? [], [q.data]);
   const ordens = useMemo(() => q.data?.ordens ?? {}, [q.data]);
-  const ativos = veiculos.filter((v) => ATIVO(v.status));
+  const pesos = q.data?.pesos ?? {};
+  const regra = useMemo(() => indiceRegras(q.data?.regras ?? REGRAS_PADRAO), [q.data?.regras]);
+  // só o que está em aberto: sem finalizados/cancelados
+  const ativos = useMemo(() => veiculos.filter((v) => ATIVO(v.status)), [veiculos]);
+  // lista: sem check-in; descargas e cargas com ordem criada (não cancelada)
+  const veiculosLista = useMemo(
+    () =>
+      ativos.filter(
+        (v) =>
+          v.status !== "CHECKIN" &&
+          (v.movimento === "DESCARREGAR" ||
+            (ordens[v.id] ?? []).some((o) => o.status !== "cancelada")),
+      ),
+    [ativos, ordens],
+  );
   const conta = (f: (v: VeiculoCadencia) => boolean) => ativos.filter(f).length;
   const imprimir = (o: Ordem) =>
     void baixarOrdem(o, q.data?.pesos ?? {}, q.data?.regras).catch((e: unknown) =>
@@ -102,17 +121,52 @@ function Pagina() {
         ) : (
           <>
             {erroPdf ? <p className="text-sm text-[#B3261E]">{erroPdf}</p> : null}
-            <QuadroCadencia
-              veiculos={veiculos}
-              ordens={ordens}
-              carregando={q.isLoading}
-              semCheckin
-              onAbrir={(v) => setAberto(v.id)}
-              onImprimir={imprimir}
-            />
+            <div className="inline-flex overflow-hidden rounded-lg border bg-card text-sm">
+              <button
+                type="button"
+                onClick={() => setVista("quadro")}
+                className={
+                  "px-3 py-1.5 font-medium " +
+                  (vista === "quadro" ? "bg-[#1F5B2E] text-white" : "text-muted-foreground")
+                }
+              >
+                Quadro
+              </button>
+              <button
+                type="button"
+                onClick={() => setVista("lista")}
+                className={
+                  "px-3 py-1.5 font-medium " +
+                  (vista === "lista" ? "bg-[#1F5B2E] text-white" : "text-muted-foreground")
+                }
+              >
+                Lista
+              </button>
+            </div>
+            {vista === "quadro" ? (
+              <QuadroCadencia
+                veiculos={ativos}
+                ordens={ordens}
+                carregando={q.isLoading}
+                semCheckin
+                pesos={pesos}
+                regra={regra}
+                onAbrir={(v) => setAberto(v.id)}
+                onImprimir={imprimir}
+              />
+            ) : (
+              <ListaCadencia
+                veiculos={veiculosLista}
+                ordens={ordens}
+                carregando={q.isLoading}
+                pesos={pesos}
+                regra={regra}
+                onAbrir={(v) => setAberto(v.id)}
+              />
+            )}
             <p className="text-center text-xs text-muted-foreground">
-              Atualiza sozinho a cada 30 segundos · clique num veículo para ver os horários e
-              imprimir as ordens de carregamento
+              Atualiza sozinho a cada 1 minuto · clique num veículo para ver os horários e imprimir
+              as ordens de carregamento
             </p>
           </>
         )}

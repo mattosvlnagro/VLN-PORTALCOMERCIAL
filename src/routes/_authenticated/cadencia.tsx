@@ -3,16 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { ArrowRight, Link2, Pencil, Plus, RefreshCw, Search, Truck, Upload } from "lucide-react";
 import { PageGuard, useAccess } from "@/components/page-guard";
-import {
-  Abas,
-  Kpi,
-  KpiGrid,
-  PageHeader,
-  Painel,
-  Selo,
-  TabelaPaginada,
-  type Coluna,
-} from "@/components/painel";
+import { Abas, Kpi, KpiGrid, PageHeader, Selo } from "@/components/painel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -25,6 +16,7 @@ import {
 import {
   CargaVeiculo,
   HorariosVeiculo,
+  ListaCadencia,
   OrdensVeiculo,
   QuadroCadencia,
 } from "@/components/cadencia-quadro";
@@ -51,11 +43,11 @@ import {
   type Ordem,
 } from "@/lib/ordens.functions";
 import { listarRegrasPallet } from "@/lib/paletizacao.functions";
+import { indiceRegras, REGRAS_PADRAO } from "@/lib/paletizacao";
 import { baixarOrdem, baixarOrdens } from "@/lib/ordem-imprimir";
 import { lerPlanilhaCadencia, type ResultadoLeitura } from "@/lib/cadencia-planilha";
 import {
   ATIVO,
-  ORDEM_STATUS,
   STATUS,
   infoStatus,
   statusDoMovimento,
@@ -90,7 +82,7 @@ const SELECT =
 const OPERACOES = ["VENDA", "COMPRA", "TRANSFERÊNCIA", "REMESSA", "DEVOLUÇÃO", "OUTRA"];
 const TRANSPORTADORAS = [...new Set(Object.values(transportadorasWk as Record<string, string>))];
 
-type Aba = "quadro" | "planilha";
+type Aba = "quadro" | "lista";
 
 /** Peso e paletização para o PDF das ordens. */
 function useDadosPdf() {
@@ -118,8 +110,9 @@ function Pagina() {
   const qc = useQueryClient();
   const navigate = useNavigate();
   const pdf = useDadosPdf();
-  // finalizados/cancelados aparecem na planilha a partir desta data
-  const [desde, setDesde] = useEstadoSalvo("desde", () => {
+  const regra = useMemo(() => indiceRegras(pdf.regras ?? REGRAS_PADRAO), [pdf.regras]);
+  // finalizados/cancelados são carregados a partir desta data (7 dias atrás)
+  const [desde] = useEstadoSalvo("desde", () => {
     const d = new Date();
     d.setDate(d.getDate() - 7);
     return isoDia(d);
@@ -141,7 +134,6 @@ function Pagina() {
   const [aba, setAba] = useEstadoSalvo<Aba>("aba", "quadro");
   const [busca, setBusca] = useState("");
   const [movimento, setMovimento] = useEstadoSalvo<"" | Movimento>("movimento", "");
-  const [statusFiltro, setStatusFiltro] = useState<"" | StatusCadencia | "ATIVOS">("");
   const [editando, setEditando] = useState<VeiculoCadencia | "novo" | null>(null);
   const [aberto, setAberto] = useState<string | null>(null);
   const [verLink, setVerLink] = useState(false);
@@ -155,16 +147,26 @@ function Pagina() {
     const t = busca.trim().toLowerCase();
     return todos.filter((v) => {
       if (movimento && v.movimento !== movimento) return false;
-      if (statusFiltro === "ATIVOS" ? !ATIVO(v.status) : statusFiltro && v.status !== statusFiltro)
-        return false;
       if (!t) return true;
       const ocs = (ordens[v.id] ?? []).map((o) => `#${o.numero} ${o.numero}`).join(" ");
       return `${v.placa} ${v.placaCarreta} ${v.placaCentral} ${v.motorista} ${v.transportadora} ${produtosVeiculo(v, ordens[v.id] ?? [])} ${destinosVeiculo(v, ordens[v.id] ?? [])} ${v.pedido} ${v.operacao} ${ocs}`
         .toLowerCase()
         .includes(t);
     });
-  }, [todos, ordens, busca, movimento, statusFiltro]);
+  }, [todos, ordens, busca, movimento]);
   const ativos = useMemo(() => filtrados.filter((v) => ATIVO(v.status)), [filtrados]);
+  // Lista: em aberto com ordem criada + todas as descargas; sem check-in nem finalizados
+  const veiculosLista = useMemo(
+    () =>
+      filtrados.filter(
+        (v) =>
+          ATIVO(v.status) &&
+          v.status !== "CHECKIN" &&
+          (v.movimento === "DESCARREGAR" ||
+            (ordens[v.id] ?? []).some((o) => o.status !== "cancelada")),
+      ),
+    [filtrados, ordens],
+  );
 
   const hoje = isoDia(new Date());
   const contar = (f: (v: VeiculoCadencia) => boolean) => ativos.filter(f).length;
@@ -186,6 +188,11 @@ function Pagina() {
     try {
       await mudarStatusCadencia({ data: { id: v.id, status } });
       await qc.invalidateQueries({ queryKey: ["cadencia"] });
+      if (status === "FINALIZADO") {
+        // as ordens do veículo passam para "carregada"
+        void qc.invalidateQueries({ queryKey: ["ordens"] });
+        void qc.invalidateQueries({ queryKey: ["reservas-ordens"] });
+      }
     } catch (e) {
       setErroAcao(e instanceof Error ? e.message : String(e));
     } finally {
@@ -203,7 +210,7 @@ function Pagina() {
 
   return (
     <PageGuard page="wk_cadencia">
-      <div className="space-y-4">
+      <div className="space-y-3">
         <PageHeader
           title="Cadência"
           subtitle="Movimentação de veículos de carga e descarga no pátio da Vila Nova"
@@ -225,17 +232,15 @@ function Pagina() {
               >
                 Exportar CSV
               </Button>
+              <Button variant="outline" onClick={() => setVerLink(true)}>
+                <Link2 className="mr-1.5 h-4 w-4" />
+                Link público
+              </Button>
               {access?.isAdmin ? (
-                <>
-                  <Button variant="outline" onClick={() => setVerImportar(true)}>
-                    <Upload className="mr-1.5 h-4 w-4" />
-                    Importar planilha
-                  </Button>
-                  <Button variant="outline" onClick={() => setVerLink(true)}>
-                    <Link2 className="mr-1.5 h-4 w-4" />
-                    Link público
-                  </Button>
-                </>
+                <Button variant="outline" onClick={() => setVerImportar(true)}>
+                  <Upload className="mr-1.5 h-4 w-4" />
+                  Importar planilha
+                </Button>
               ) : null}
               {podeEditar ? (
                 <Button onClick={() => setEditando("novo")}>
@@ -287,7 +292,7 @@ function Pagina() {
           <Abas<Aba>
             abas={[
               { key: "quadro", label: `Quadro (${ativos.length})` },
-              { key: "planilha", label: `Planilha (${filtrados.length})` },
+              { key: "lista", label: `Lista (${veiculosLista.length})` },
             ]}
             valor={aba}
             onChange={setAba}
@@ -310,32 +315,6 @@ function Pagina() {
             <option value="CARREGAR">Só carregar</option>
             <option value="DESCARREGAR">Só descarregar</option>
           </select>
-          {aba === "planilha" ? (
-            <>
-              <select
-                className={SELECT}
-                value={statusFiltro}
-                onChange={(e) => setStatusFiltro(e.target.value as "" | StatusCadencia | "ATIVOS")}
-              >
-                <option value="">Todos os status</option>
-                <option value="ATIVOS">Em andamento</option>
-                {ORDEM_STATUS.map((s) => (
-                  <option key={s} value={s}>
-                    {STATUS[s].label}
-                  </option>
-                ))}
-              </select>
-              <label className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                Finalizados desde
-                <Input
-                  type="date"
-                  className="h-9 w-40"
-                  value={desde}
-                  onChange={(e) => e.target.value && setDesde(e.target.value)}
-                />
-              </label>
-            </>
-          ) : null}
         </div>
 
         {aba === "quadro" ? (
@@ -345,17 +324,21 @@ function Pagina() {
             carregando={q.isLoading}
             podeEditar={podeEditar}
             ocupadoId={ocupado}
+            pesos={pdf.pesos}
+            regra={regra}
             onAbrir={(v) => setAberto(v.id)}
             onEditar={(v) => setEditando(v)}
             onMudar={(v, s) => void mudar(v, s)}
             onImprimir={imprimir}
           />
         ) : (
-          <Planilha
-            lista={filtrados}
+          <ListaCadencia
+            veiculos={veiculosLista}
             ordens={ordens}
             carregando={q.isLoading}
-            onAbrir={(id) => setAberto(id)}
+            pesos={pdf.pesos}
+            regra={regra}
+            onAbrir={(v) => setAberto(v.id)}
           />
         )}
 
@@ -402,7 +385,9 @@ function Pagina() {
             }}
           />
         ) : null}
-        {verLink ? <LinkPublico onFechar={() => setVerLink(false)} /> : null}
+        {verLink ? (
+          <LinkPublico podeGerar={Boolean(access?.isAdmin)} onFechar={() => setVerLink(false)} />
+        ) : null}
         {verImportar ? (
           <ImportarPlanilha
             onFechar={() => setVerImportar(false)}
@@ -419,194 +404,6 @@ function Aviso({ children }: { children: ReactNode }) {
     <div className="rounded-xl border border-[#F2C7C3] bg-[#FBE4E2] px-4 py-3 text-sm text-[#B3261E]">
       {children}
     </div>
-  );
-}
-
-/* ------------------------------ planilha ------------------------------ */
-
-function Planilha({
-  lista,
-  ordens,
-  carregando,
-  onAbrir,
-}: {
-  lista: VeiculoCadencia[];
-  ordens: Record<string, Ordem[]>;
-  carregando: boolean;
-  onAbrir: (id: string) => void;
-}) {
-  const [sort, setSort] = useEstadoSalvo("planilha-ordem", "checkin");
-  const [desc, setDesc] = useEstadoSalvo("planilha-desc", true);
-  const [page, setPage] = useState(0);
-  const pageSize = 50;
-  const ordenados = useMemo(() => {
-    const v = (x: VeiculoCadencia) => {
-      if (sort === "status") return ORDEM_STATUS.indexOf(x.status);
-      const y = x[sort as keyof VeiculoCadencia];
-      return typeof y === "number" ? y : String(y ?? "");
-    };
-    return [...lista].sort((a, b) => {
-      const x = v(a);
-      const y = v(b);
-      const r =
-        typeof x === "number" && typeof y === "number" ? x - y : String(x).localeCompare(String(y));
-      return desc ? -r : r;
-    });
-  }, [lista, sort, desc]);
-  const pagina = Math.min(page, Math.max(0, Math.ceil(ordenados.length / pageSize) - 1));
-  const tHora = (k: string) => (r: Record<string, unknown>) => (
-    <span className="whitespace-nowrap tabular-nums">{diaHora(r[k] as string | null)}</span>
-  );
-  const colunas: Coluna[] = [
-    {
-      key: "placa",
-      label: "Cavalo",
-      sort: true,
-      render: (r) => <b className="whitespace-nowrap font-mono">{String(r["placa"])}</b>,
-    },
-    {
-      key: "placaCarreta",
-      label: "Carreta",
-      sort: true,
-      render: (r) => (
-        <span className="whitespace-nowrap font-mono">{String(r["placaCarreta"] || "—")}</span>
-      ),
-    },
-    {
-      key: "placaCentral",
-      label: "Central",
-      sort: true,
-      render: (r) => (
-        <span className="whitespace-nowrap font-mono">{String(r["placaCentral"] || "—")}</span>
-      ),
-    },
-    { key: "motorista", label: "Motorista", sort: true },
-    { key: "transportadora", label: "Transportadora", sort: true },
-    {
-      key: "capacidade",
-      label: "Cap. (t)",
-      sort: true,
-      align: "right",
-      render: (r) => num(r["capacidade"] as number | null),
-    },
-    {
-      key: "movimento",
-      label: "Movimento",
-      sort: true,
-      render: (r) => (r["movimento"] === "CARREGAR" ? "Carregar" : "Descarregar"),
-    },
-    {
-      key: "produto",
-      label: "Produto",
-      sort: true,
-      render: (r) => (
-        <b className="block max-w-[260px]">
-          {produtosVeiculo(r as unknown as VeiculoCadencia, ordens[String(r["id"])] ?? []) || "—"}
-        </b>
-      ),
-    },
-    {
-      key: "destino",
-      label: "Destino / origem",
-      sort: true,
-      render: (r) => (
-        <span className="block max-w-[260px]">
-          {destinosVeiculo(r as unknown as VeiculoCadencia, ordens[String(r["id"])] ?? []) || "—"}
-        </span>
-      ),
-    },
-    {
-      key: "operacao",
-      label: "Operação",
-      sort: true,
-      render: (r) => (
-        <span
-          className={
-            "font-semibold " +
-            (r["operacao"] === "VENDA"
-              ? "text-[#B3261E]"
-              : r["operacao"] === "COMPRA"
-                ? "text-[#0E7490]"
-                : "")
-          }
-        >
-          {String(r["operacao"] || "—")}
-        </span>
-      ),
-    },
-    {
-      key: "ordens",
-      label: "Ordens",
-      render: (r) => (ordens[String(r["id"])] ?? []).map((o) => `#${o.numero}`).join(", ") || "—",
-    },
-    { key: "checkin", label: "Check-in", sort: true, render: tHora("checkin") },
-    { key: "patioEm", label: "Pátio", sort: true, render: tHora("patioEm") },
-    { key: "embarqueEm", label: "Embarque", sort: true, render: tHora("embarqueEm") },
-    {
-      key: "aguardandoPedidoEm",
-      label: "Aguard. pedido",
-      sort: true,
-      render: tHora("aguardandoPedidoEm"),
-    },
-    { key: "saida", label: "Saída", sort: true, render: tHora("saida") },
-    {
-      key: "pesoLiquido",
-      label: "Peso líq. (t)",
-      sort: true,
-      align: "right",
-      render: (r) => num(r["pesoLiquido"] as number | null),
-    },
-    {
-      key: "status",
-      label: "Status",
-      sort: true,
-      render: (r) => {
-        const s = infoStatus(r["status"] as StatusCadencia, String(r["movimento"]));
-        return (
-          <div>
-            <Selo tom={s.tom}>{s.curto.toUpperCase()}</Selo>
-            {ATIVO(r["status"] as StatusCadencia) ? (
-              <div className="mt-0.5 text-[11px] text-muted-foreground">
-                há {duracao(String(r["statusEm"]))}
-              </div>
-            ) : null}
-          </div>
-        );
-      },
-    },
-  ];
-  return (
-    <Painel
-      title="Planilha de movimentações"
-      subtitle="Mesmas colunas do controle em Excel, com o horário de cada etapa · clique numa linha para ver as ordens e o histórico"
-    >
-      <TabelaPaginada
-        colunas={colunas}
-        rows={
-          ordenados.slice(pagina * pageSize, (pagina + 1) * pageSize) as unknown as Record<
-            string,
-            unknown
-          >[]
-        }
-        total={ordenados.length}
-        page={pagina}
-        pageSize={pageSize}
-        onPage={setPage}
-        sort={sort}
-        desc={desc}
-        onSort={(c) => {
-          if (c === sort) setDesc((d) => !d);
-          else {
-            setSort(c);
-            setDesc(!["placa", "motorista", "transportadora", "produto", "destino"].includes(c));
-          }
-          setPage(0);
-        }}
-        onRow={(r) => onAbrir(String(r["id"]))}
-        carregando={carregando}
-        vazio="Nenhum veículo para este filtro."
-      />
-    </Painel>
   );
 }
 
@@ -959,7 +756,7 @@ function Campo({ r, v }: { r: string; v: string }) {
 
 /* ------------------------------ link público ------------------------------ */
 
-function LinkPublico({ onFechar }: { onFechar: () => void }) {
+function LinkPublico({ podeGerar, onFechar }: { podeGerar: boolean; onFechar: () => void }) {
   const q = useQuery({
     queryKey: ["cadencia-link"],
     queryFn: () => linkPublicoCadencia(),
@@ -989,9 +786,9 @@ function LinkPublico({ onFechar }: { onFechar: () => void }) {
         <DialogHeader>
           <DialogTitle>Link público da Cadência</DialogTitle>
           <DialogDescription>
-            Para a fábrica acompanhar sem login: mostra o quadro e permite imprimir as ordens. Não
-            permite alterar nada. Quem tiver o link consegue ver — gere um novo se ele vazar (o
-            anterior para de funcionar).
+            Para a fábrica e a balança acompanharem sem login: mostra o quadro e a lista e permite
+            imprimir as ordens. Não permite alterar nada. Quem tiver o link consegue ver
+            {podeGerar ? " — gere um novo se ele vazar (o anterior para de funcionar)." : "."}
           </DialogDescription>
         </DialogHeader>
         {q.isLoading ? (
@@ -1024,25 +821,35 @@ function LinkPublico({ onFechar }: { onFechar: () => void }) {
                   Abrir
                 </a>
               </Button>
-              <Button variant="outline" disabled={ocupado} onClick={() => void novo(false)}>
-                Gerar outro link
-              </Button>
-              <Button
-                variant="ghost"
-                className="text-[#B3261E]"
-                disabled={ocupado}
-                onClick={() => void novo(true)}
-              >
-                Desativar
-              </Button>
+              {podeGerar ? (
+                <>
+                  <Button variant="outline" disabled={ocupado} onClick={() => void novo(false)}>
+                    Gerar outro link
+                  </Button>
+                  <Button
+                    variant="ghost"
+                    className="text-[#B3261E]"
+                    disabled={ocupado}
+                    onClick={() => void novo(true)}
+                  >
+                    Desativar
+                  </Button>
+                </>
+              ) : null}
             </div>
           </div>
         ) : (
           <div className="space-y-2">
-            <p className="text-sm text-muted-foreground">Nenhum link ativo.</p>
-            <Button disabled={ocupado} onClick={() => void novo(false)}>
-              Criar link público
-            </Button>
+            <p className="text-sm text-muted-foreground">
+              {podeGerar
+                ? "Nenhum link ativo."
+                : "Nenhum link ativo. Peça a um administrador para criar o link público."}
+            </p>
+            {podeGerar ? (
+              <Button disabled={ocupado} onClick={() => void novo(false)}>
+                Criar link público
+              </Button>
+            ) : null}
           </div>
         )}
         {erro || (q.error instanceof Error ? q.error.message : "") ? (

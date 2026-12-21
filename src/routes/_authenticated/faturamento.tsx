@@ -517,20 +517,23 @@ function Pagina() {
 
   function exportarCsv() {
     const cab = colunas
-      .map((c) => c.label)
+      .flatMap((c) => (c.key === "produto" ? ["Código do produto", c.label] : [c.label]))
       .concat("NF de devolução", "Pedido", "Quantidade", "Unidade");
     const num = (v: number, d = 2) =>
       v.toLocaleString("pt-BR", { minimumFractionDigits: d, maximumFractionDigits: d });
+    const fmt = (key: string, v: unknown): string => {
+      if (key === "data") return dataBR(v as string | null);
+      if (key === "devolvida") return v ? "Devolução realizada" : "";
+      if (key === "unidades") return v ? num(Number(v), 0) : "";
+      if (key === "pctComissao") return num(Number(v) * 100, 0) + "%";
+      if (typeof v === "number") return num(v);
+      return String(v ?? "");
+    };
     const linhas = ordenadas.map((l) =>
       colunas
-        .map((c) => {
+        .flatMap((c) => {
           const v = l[c.key as keyof Linha];
-          if (c.key === "data") return dataBR(v);
-          if (c.key === "devolvida") return v ? "Devolução realizada" : "";
-          if (c.key === "unidades") return v ? num(Number(v), 0) : "";
-          if (c.key === "pctComissao") return num(Number(v) * 100, 0) + "%";
-          if (typeof v === "number") return num(v);
-          return String(v ?? "");
+          return c.key === "produto" ? [String(l.codigo ?? ""), fmt(c.key, v)] : [fmt(c.key, v)];
         })
         .concat(l.nfsDevolucao, l.pedidos, num(l.quantidade, 3), l.unidade),
     );
@@ -550,7 +553,7 @@ function Pagina() {
 
   return (
     <PageGuard page="wk_faturamento">
-      <div className="space-y-4">
+      <div className="space-y-3">
         <PageHeader
           title="Faturamento"
           subtitle="Vendas por item de nota fiscal, lidas do WK Radar"

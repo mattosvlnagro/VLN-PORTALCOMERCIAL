@@ -19,12 +19,12 @@ import {
   ChevronsRight,
   ClipboardCheck,
   ClipboardList,
+  Contact,
   FileBarChart2,
   FileText,
   KeyRound,
   LogOut,
   Menu,
-  NotebookPen,
   PlugZap,
   Truck,
   Users,
@@ -59,7 +59,6 @@ const CURTO: Partial<Record<PageKey, string>> = {
   wk_faturamento: "Faturamento",
   wk_carteira: "Carteira",
   wk_relatorios: "Relatórios",
-  wk_pedidos_informados: "Pedidos informados",
   wk_ordens: "Ordem de carregamento",
   wk_programacao: "Programação",
   wk_lotes: "Lotes",
@@ -67,7 +66,6 @@ const CURTO: Partial<Record<PageKey, string>> = {
 };
 const ICONE: Record<PageKey, Icone> = {
   wk_pedidos: ClipboardList,
-  wk_pedidos_informados: NotebookPen,
   wk_notas: FileText,
   wk_faturamento: BarChart3,
   wk_carteira: Wallet,
@@ -80,14 +78,7 @@ const ICONE: Record<PageKey, Icone> = {
 const GRUPOS: { titulo: string; paginas: PageKey[] }[] = [
   {
     titulo: "Comercial",
-    paginas: [
-      "wk_pedidos",
-      "wk_pedidos_informados",
-      "wk_notas",
-      "wk_faturamento",
-      "wk_carteira",
-      "wk_relatorios",
-    ],
+    paginas: ["wk_pedidos", "wk_notas", "wk_faturamento", "wk_carteira", "wk_relatorios"],
   },
   { titulo: "Logística", paginas: ["wk_cadencia", "wk_ordens", "wk_programacao"] },
   { titulo: "Estoque", paginas: ["wk_lotes"] },
@@ -149,6 +140,18 @@ function AuthenticatedShell() {
   const admin: ItemMenu[] = access?.isAdmin
     ? [
         { to: "/conexao-wk", label: "Conexão WK", titulo: "Conexão WK", icone: PlugZap },
+        {
+          to: "/ambiente-soap",
+          label: "Ambiente PROD",
+          titulo: "Ambiente PROD",
+          icone: PlugZap,
+        },
+        {
+          to: "/nomes-clientes",
+          label: "Nomes de clientes",
+          titulo: "Nomes de clientes",
+          icone: Contact,
+        },
         ...(!SEM_LOGIN_CLIENTE
           ? [
               {
@@ -184,7 +187,7 @@ function AuthenticatedShell() {
         className={
           "fixed inset-y-0 left-0 z-50 flex flex-col text-sidebar-foreground transition-[width,transform] duration-200 lg:sticky lg:top-0 lg:h-screen lg:translate-x-0 " +
           (aberto ? "translate-x-0 " : "-translate-x-full ") +
-          (estreito ? "w-[72px]" : "w-64")
+          (estreito ? "w-[72px]" : "w-52")
         }
         style={{
           backgroundImage: "linear-gradient(180deg, #123F23 0%, #174D2B 45%, #1F5A33 100%)",
@@ -223,7 +226,7 @@ function AuthenticatedShell() {
           </button>
         </div>
 
-        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        <nav className="flex-1 space-y-3 overflow-y-auto px-3 py-4">
           {grupos.map((g) => (
             <div key={g.titulo}>
               {estreito ? (
@@ -336,7 +339,7 @@ function AuthenticatedShell() {
           </span>
         </header>
 
-        <main className="min-w-0 flex-1 overflow-x-hidden px-4 py-5 sm:px-6 lg:px-8 lg:py-7">
+        <main className="min-w-0 flex-1 overflow-x-hidden px-2 py-2 sm:px-3 lg:px-4 lg:py-3">
           {access && !access.isAdmin && access.pages.length === 0 ? (
             <div className="mx-auto mt-16 max-w-md rounded-xl border bg-card p-8 text-center">
               <h1 className="text-lg font-semibold">Aguardando liberação</h1>
@@ -346,7 +349,7 @@ function AuthenticatedShell() {
               </p>
             </div>
           ) : (
-            <div className="mx-auto w-full max-w-[1600px]">
+            <div className="w-full">
               <Outlet />
             </div>
           )}

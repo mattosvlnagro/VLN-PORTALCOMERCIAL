@@ -321,12 +321,9 @@ export async function gerarOrdemCarregamentoPdf(
     autoTable(doc, {
       startY: y,
       margin: { left: M, right: M },
-      head: [
-        ["Pedido", "Código", "Produto", "Espécie", "Qtde", "Peso (kg)", "Paletes", "Cidade/UF"],
-      ],
+      head: [["Código", "Produto", "Espécie", "Qtde", "Peso (kg)", "Paletes", "Cidade/UF"]],
       body: [
         ...linhas.map((l) => [
-          l.i.pedidoNumero,
           l.i.produtoCodigo || "—",
           l.i.produto,
           especieDe(l.i, l.p),
@@ -336,7 +333,7 @@ export async function gerarOrdemCarregamentoPdf(
           [l.i.municipio, l.i.uf].filter(Boolean).join(" / "),
         ]),
         [
-          { content: "Total", colSpan: 5, styles: { fontStyle: "bold", halign: "center" } },
+          { content: "Total", colSpan: 4, styles: { fontStyle: "bold", halign: "center" } },
           { content: kg(totPeso), styles: { fontStyle: "bold" } },
           {
             content: temPlt ? n3(Math.round(totPlt * 100) / 100) : "—",
@@ -355,13 +352,12 @@ export async function gerarOrdemCarregamentoPdf(
       },
       headStyles: { fillColor: CINZA_BARRA, fontStyle: "bold", halign: "center" },
       columnStyles: {
-        0: { cellWidth: 16, halign: "center" },
-        1: { cellWidth: 17, halign: "center" },
-        3: { cellWidth: 15, halign: "center" },
-        4: { cellWidth: 24, halign: "right" },
-        5: { cellWidth: 20, halign: "right" },
-        6: { cellWidth: 14, halign: "right" },
-        7: { cellWidth: 32 },
+        0: { cellWidth: 17, halign: "center" },
+        2: { cellWidth: 15, halign: "center" },
+        3: { cellWidth: 24, halign: "right" },
+        4: { cellWidth: 20, halign: "right" },
+        5: { cellWidth: 14, halign: "right" },
+        6: { cellWidth: 32 },
       },
     });
     y = fim() + 3;

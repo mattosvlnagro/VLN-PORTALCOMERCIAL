@@ -37,7 +37,7 @@ function ConexaoWk() {
   const v = status.data?.variaveis;
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <PageHeader
         title="Conexão WK"
         subtitle="Teste da leitura direta da API do WK (somente consulta; nada é gravado no ERP)"

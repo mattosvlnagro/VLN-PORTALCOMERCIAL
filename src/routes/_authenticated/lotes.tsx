@@ -447,7 +447,7 @@ function Pagina() {
 
   return (
     <PageGuard page="wk_lotes">
-      <div className="space-y-4">
+      <div className="space-y-3">
         <PageHeader
           title="Lotes e validade"
           subtitle="Saldo por lote, quantidade inicial e validade, a partir dos movimentos de estoque do WK"

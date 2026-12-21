@@ -14,7 +14,7 @@ export const Route = createFileRoute("/_authenticated/carteira")({
 function Pagina() {
   return (
     <PageGuard page="wk_carteira">
-      <div className="space-y-4">
+      <div className="space-y-3">
         <PageHeader title="Carteira" subtitle="Dados lidos direto do WK Radar" />
         <Painel
           title="Pedidos em aberto"

@@ -33,7 +33,7 @@ function Pagina() {
   const q = useQuery({ queryKey: ["acessos"], queryFn: () => listarAcessos(), retry: false });
   return (
     <PageGuard page="acessos">
-      <div className="space-y-4">
+      <div className="space-y-3">
         <PageHeader
           title="Usuários e Acessos"
           subtitle="Quem entra no portal, com qual perfil e em quais páginas pode ver ou editar"
@@ -87,7 +87,7 @@ function Usuarios({
   const nomePerfil = (id: string | null) => perfis.find((p) => p.id === id)?.nome ?? "";
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <NovoUsuario perfis={perfis} onCriado={recarrega} />
       <Painel title="Usuários" subtitle="Clique em “Detalhes” para senha e liberações extras">
         <div className="overflow-x-auto rounded-xl border">

@@ -40,6 +40,26 @@ const CAMPOS_TRANSPORTE: [keyof Transporte, string, number][] = [
 
 export type StatusOrdem = "aberta" | "carregada" | "cancelada";
 
+/** Lote usado em um produto (um produto pode usar mais de um lote). */
+export interface LoteFat {
+  codigo: string;
+  quantidade: number | null;
+}
+/** Informação de faturamento de um produto da ordem: valor e lotes. */
+export interface FaturamentoItem {
+  valor: number | null;
+  lotes: LoteFat[];
+}
+/** "Informação para Faturamento" da ordem: uma observação + os itens por chave. */
+export interface Faturamento {
+  nota: string;
+  /** chave = `${pedidoId}|${pedidoItem}` */
+  itens: Record<string, FaturamentoItem>;
+}
+/** chave estável de um item da ordem para o faturamento. */
+export const chaveFat = (pedidoId: string, pedidoItem: number | string) =>
+  `${pedidoId}|${pedidoItem}`;
+
 export interface ItemOrdem {
   pedidoId: string;
   pedidoNumero: string;
@@ -75,11 +95,11 @@ export interface Ordem {
   criadoEm: string;
   atualizadoEm: string;
   cargas: CargaOrdem[];
+  /** informação para faturamento (valor e lotes por produto) */
+  faturamento: Faturamento;
   /** veículo da Cadência (uma carreta pode ter várias ordens) */
   veiculoId: string | null;
   veiculoLigadoEm: string | null;
-  /** características do granel cadastradas para os clientes da ordem (vão no PDF) */
-  caracteristicas: string[];
 }
 
 /** Supabase com o login do usuário (as regras de acesso valem). */
@@ -99,7 +119,7 @@ function erroSb(e: { message?: string; code?: string } | null): never {
 }
 
 export const SELECT_ORDEM =
-  "id, numero, veiculo_id, veiculo_ligado_em, caracteristicas, transportadora, transportadora_id, data_prevista, status, observacao, criado_por_email, created_at, updated_at, " +
+  "id, numero, veiculo_id, veiculo_ligado_em, transportadora, transportadora_id, data_prevista, status, observacao, faturamento, criado_por_email, created_at, updated_at, " +
   "prev_chegada, motorista_nome, motorista_cpf, motorista_rg, motorista_cnh, motorista_fone, proprietario_nome, " +
   "proprietario_cnpj, rntrc, veiculo_cidade, placa1, placa2, placa3, " +
   "cadencia_veiculos(placa, placa_carreta, placa_central, motorista), " +
@@ -195,11 +215,9 @@ export function paraOrdem(o: LinhaSb): Ordem {
     criadoPorEmail: o.criado_por_email ?? "",
     criadoEm: o.created_at,
     atualizadoEm: o.updated_at,
+    faturamento: paraFaturamento(o["faturamento"]),
     veiculoId: (o["veiculo_id"] as string | null) ?? null,
     veiculoLigadoEm: (o["veiculo_ligado_em"] as string | null) ?? null,
-    caracteristicas: Array.isArray(o["caracteristicas"])
-      ? (o["caracteristicas"] as unknown[]).map(String).filter((x) => x.trim())
-      : [],
     cargas: [...(o.ordem_cargas ?? [])]
       .sort((a, b) => a.sequencia - b.sequencia)
       .map((c) => ({
@@ -300,6 +318,70 @@ const txt = (v: unknown, max = 300) =>
   String(v ?? "")
     .trim()
     .slice(0, max);
+const numOuNull = (v: unknown): number | null => {
+  if (v === "" || v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+};
+
+/** Lê o faturamento gravado (JSON) com validação. */
+function paraFaturamento(bruto: unknown): Faturamento {
+  const o = (bruto ?? {}) as Record<string, unknown>;
+  const itensBrutos = (o["itens"] ?? {}) as Record<string, unknown>;
+  const itens: Record<string, FaturamentoItem> = {};
+  for (const [k, v] of Object.entries(itensBrutos)) {
+    const it = (v ?? {}) as Record<string, unknown>;
+    const lotes = (Array.isArray(it["lotes"]) ? (it["lotes"] as unknown[]) : [])
+      .slice(0, 30)
+      .map((l): LoteFat => {
+        const lo = (l ?? {}) as Record<string, unknown>;
+        return {
+          codigo: txt(lo["codigo"], 40).toUpperCase(),
+          quantidade: numOuNull(lo["quantidade"]),
+        };
+      })
+      .filter((l) => l.codigo || l.quantidade != null);
+    const valor = numOuNull(it["valor"]);
+    if (valor != null || lotes.length) itens[String(k).slice(0, 120)] = { valor, lotes };
+  }
+  return { nota: txt(o["nota"], 2000), itens };
+}
+
+/** Sanitiza o faturamento recebido do navegador antes de gravar. */
+function faturamentoSb(bruto: unknown): Faturamento {
+  return paraFaturamento(bruto);
+}
+
+/** Colunas de placa/motorista do veículo da Cadência, só para o que estiver vazio na ordem. */
+async function camposDoVeiculo(
+  sb: Awaited<ReturnType<typeof sbDoUsuario>>["sb"],
+  veiculoId: string,
+  transporte: Record<string, string | null>,
+): Promise<Record<string, string>> {
+  const { data } = await sb
+    .from("cadencia_veiculos")
+    .select("placa, placa_carreta, placa_central, motorista")
+    .eq("id", veiculoId)
+    .maybeSingle();
+  const v = data as {
+    placa?: string | null;
+    placa_carreta?: string | null;
+    placa_central?: string | null;
+    motorista?: string | null;
+  } | null;
+  if (!v) return {};
+  const out: Record<string, string> = {};
+  const placa = (x: unknown) =>
+    String(x ?? "")
+      .toUpperCase()
+      .slice(0, 10);
+  if (!transporte["motorista_nome"] && v.motorista)
+    out["motorista_nome"] = String(v.motorista).slice(0, 120);
+  if (!transporte["placa1"] && v.placa) out["placa1"] = placa(v.placa);
+  if (!transporte["placa2"] && v.placa_carreta) out["placa2"] = placa(v.placa_carreta);
+  if (!transporte["placa3"] && v.placa_central) out["placa3"] = placa(v.placa_central);
+  return out;
+}
 
 export const criarOrdem = createServerFn({ method: "POST" })
   .inputValidator((input: NovaOrdem) => {
@@ -351,6 +433,10 @@ export const criarOrdem = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => {
     const { sb, email } = await sbDoUsuario();
+    // placa/motorista do veículo da Cadência (preenche o que vier vazio na ordem)
+    const doVeiculo = data.veiculoId
+      ? await camposDoVeiculo(sb, data.veiculoId, data.transporte)
+      : {};
     const { data: ordem, error: e1 } = await sb
       .from("ordens_transporte")
       .insert({
@@ -359,6 +445,7 @@ export const criarOrdem = createServerFn({ method: "POST" })
         data_prevista: data.dataPrevista,
         observacao: data.observacao || null,
         ...data.transporte,
+        ...doVeiculo,
         ...(data.veiculoId ? { veiculo_id: data.veiculoId } : {}),
         criado_por_email: email || null,
       })
@@ -547,13 +634,46 @@ export const vincularOrdemVeiculo = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }) => {
     const { sb } = await sbDoUsuario();
+    // ao ligar, também grava placa/motorista do veículo na ordem (o que estiver vazio)
+    let extra: Record<string, string> = {};
+    if (data.veiculoId) {
+      const { data: atual } = await sb
+        .from("ordens_transporte")
+        .select("motorista_nome, placa1, placa2, placa3")
+        .eq("id", data.ordemId)
+        .maybeSingle();
+      extra = await camposDoVeiculo(
+        sb,
+        data.veiculoId,
+        (atual ?? {}) as Record<string, string | null>,
+      );
+    }
     // ligar: só ordem em aberto (desligar vale para qualquer uma)
     let q = sb
       .from("ordens_transporte")
-      .update({ veiculo_id: data.veiculoId })
+      .update({ veiculo_id: data.veiculoId, ...extra })
       .eq("id", data.ordemId);
     if (data.veiculoId) q = q.eq("status", "aberta");
     const { data: r, error } = await q.select("id");
+    if (error) erroSb(error);
+    if (!r?.length) throw new Error("Ordem não encontrada ou sem permissão para alterar.");
+    return { ok: true };
+  });
+
+/** Grava a "Informação para Faturamento" (valor e lotes por produto) da ordem. */
+export const salvarFaturamentoOrdem = createServerFn({ method: "POST" })
+  .inputValidator((i: { id: string; faturamento: Faturamento }) => {
+    const id = String(i?.id ?? "");
+    if (!/^[0-9a-f-]{36}$/i.test(id)) throw new Error("Ordem inválida.");
+    return { id, faturamento: faturamentoSb(i?.faturamento) };
+  })
+  .handler(async ({ data }) => {
+    const { sb } = await sbDoUsuario();
+    const { data: r, error } = await sb
+      .from("ordens_transporte")
+      .update({ faturamento: data.faturamento })
+      .eq("id", data.id)
+      .select("id");
     if (error) erroSb(error);
     if (!r?.length) throw new Error("Ordem não encontrada ou sem permissão para alterar.");
     return { ok: true };

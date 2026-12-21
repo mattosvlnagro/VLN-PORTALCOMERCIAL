@@ -503,7 +503,7 @@ function Pagina() {
 
   return (
     <PageGuard page="wk_programacao">
-      <div className="space-y-5">
+      <div className="space-y-3">
         {/* cabeçalho */}
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
@@ -736,11 +736,11 @@ function Pagina() {
               <Vazio>Nenhuma carga neste período.</Vazio>
             ) : (
               <div className="overflow-x-auto rounded-xl border bg-card">
-                <table className="w-full text-sm">
+                <table className="w-full text-xs">
                   <thead>
-                    <tr className="border-b text-left text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                    <tr className="border-b text-left text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
                       {podeEditar ? (
-                        <th className="w-9 py-2.5 pl-4">
+                        <th className="w-9 py-1.5 pl-4">
                           <input
                             type="checkbox"
                             className="accent-[#1F6B35]"
@@ -751,15 +751,15 @@ function Pagina() {
                           />
                         </th>
                       ) : null}
-                      <th className="px-3 py-2.5">Data</th>
-                      <th className="px-3 py-2.5">Produto</th>
-                      <th className="min-w-[260px] px-3 py-2.5">Cliente</th>
-                      <th className="px-3 py-2.5 text-right">Carga</th>
-                      <th className="px-3 py-2.5">Transportadora</th>
-                      <th className="px-3 py-2.5">Situação</th>
-                      <th className="px-3 py-2.5">NF</th>
-                      <th className="px-3 py-2.5">Entrega</th>
-                      <th className="w-10 px-3 py-2.5" />
+                      <th className="px-3 py-1.5">Data</th>
+                      <th className="px-3 py-1.5">Produto</th>
+                      <th className="min-w-[260px] px-3 py-1.5">Cliente</th>
+                      <th className="px-3 py-1.5 text-right">Carga</th>
+                      <th className="px-3 py-1.5">Transportadora</th>
+                      <th className="px-3 py-1.5">Situação</th>
+                      <th className="px-3 py-1.5">NF</th>
+                      <th className="px-3 py-1.5">Entrega</th>
+                      <th className="w-10 px-3 py-1.5" />
                     </tr>
                   </thead>
                   <tbody>
@@ -787,7 +787,7 @@ function Pagina() {
                                 onClick={() => setEditando({ ...cargaParaForm(c) })}
                               >
                                 {podeEditar ? (
-                                  <td className="py-2.5 pl-4" onClick={(e) => e.stopPropagation()}>
+                                  <td className="py-1.5 pl-4" onClick={(e) => e.stopPropagation()}>
                                     <input
                                       type="checkbox"
                                       className="accent-[#1F6B35]"
@@ -805,7 +805,7 @@ function Pagina() {
                                 ) : null}
                                 <td
                                   className={
-                                    "whitespace-nowrap px-3 py-2.5 tabular-nums " +
+                                    "whitespace-nowrap px-3 py-1.5 tabular-nums " +
                                     (passado
                                       ? "text-muted-foreground"
                                       : "text-secondary-foreground")
@@ -821,10 +821,10 @@ function Pagina() {
                                     </span>
                                   ) : null}
                                 </td>
-                                <td className="whitespace-nowrap px-3 py-2.5 font-semibold text-secondary-foreground">
+                                <td className="whitespace-nowrap px-3 py-1.5 font-semibold text-secondary-foreground">
                                   {c.produto}
                                 </td>
-                                <td className="px-3 py-2.5">
+                                <td className="px-3 py-1.5">
                                   <span className="font-medium">{c.cliente}</span>
                                   {c.uf ? (
                                     <span className="ml-1.5 text-xs text-muted-foreground">
@@ -848,7 +848,7 @@ function Pagina() {
                                     </div>
                                   ) : null}
                                 </td>
-                                <td className="whitespace-nowrap px-3 py-2.5 text-right tabular-nums">
+                                <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">
                                   {n2(c.toneladas)} t
                                   {cat === "Gordura" && c.quantidade ? (
                                     <div className="text-xs text-muted-foreground">
@@ -876,7 +876,7 @@ function Pagina() {
                                     );
                                   })()}
                                 </td>
-                                <td className="whitespace-nowrap px-3 py-2.5">
+                                <td className="whitespace-nowrap px-3 py-1.5">
                                   {c.transportadora ? (
                                     <span
                                       className="block max-w-[240px] truncate"
@@ -889,7 +889,7 @@ function Pagina() {
                                   )}
                                 </td>
                                 <td
-                                  className="whitespace-nowrap px-3 py-2.5"
+                                  className="whitespace-nowrap px-3 py-1.5"
                                   title={`Programado em ${dataHora(c.criadoEm)}${
                                     c.criadoPorEmail ? ` por ${c.criadoPorEmail}` : ""
                                   }`}
@@ -914,14 +914,14 @@ function Pagina() {
                                     </div>
                                   ) : null}
                                 </td>
-                                <td className="whitespace-nowrap px-3 py-2.5 tabular-nums">
+                                <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">
                                   {c.nf || <span className="text-muted-foreground/50">—</span>}
                                 </td>
-                                <td className="whitespace-nowrap px-3 py-2.5 text-muted-foreground">
+                                <td className="whitespace-nowrap px-3 py-1.5 text-muted-foreground">
                                   {c.dataEntrega ? dataBR(c.dataEntrega).slice(0, 5) : ""}
                                 </td>
                                 <td
-                                  className="px-3 py-2.5 text-right"
+                                  className="px-3 py-1.5 text-right"
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   {podeEditar && pendente(c) ? (
@@ -1619,7 +1619,7 @@ function EditarCarga({
           </DialogDescription>
         </DialogHeader>
 
-        <fieldset disabled={so} className="space-y-4">
+        <fieldset disabled={so} className="space-y-3">
           {/* pedido */}
           <div className="rounded-xl border bg-[#F7FAF6] p-3">
             <div className="flex flex-wrap items-center justify-between gap-2">

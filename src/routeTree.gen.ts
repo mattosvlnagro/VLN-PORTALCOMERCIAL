@@ -14,11 +14,13 @@ import { Route as AuthenticatedRouteRouteImport } from './routes/_authenticated/
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAcessosRouteImport } from './routes/_authenticated/acessos'
+import { Route as AuthenticatedAmbienteSoapRouteImport } from './routes/_authenticated/ambiente-soap'
 import { Route as AuthenticatedCadenciaRouteImport } from './routes/_authenticated/cadencia'
 import { Route as AuthenticatedCarteiraRouteImport } from './routes/_authenticated/carteira'
 import { Route as AuthenticatedConexaoWkRouteImport } from './routes/_authenticated/conexao-wk'
 import { Route as AuthenticatedFaturamentoRouteImport } from './routes/_authenticated/faturamento'
 import { Route as AuthenticatedLotesRouteImport } from './routes/_authenticated/lotes'
+import { Route as AuthenticatedNomesClientesRouteImport } from './routes/_authenticated/nomes-clientes'
 import { Route as AuthenticatedNotasRouteImport } from './routes/_authenticated/notas'
 import { Route as AuthenticatedOrdensRouteImport } from './routes/_authenticated/ordens'
 import { Route as AuthenticatedPedidosRouteImport } from './routes/_authenticated/pedidos'
@@ -51,6 +53,12 @@ const AuthenticatedAcessosRoute = AuthenticatedAcessosRouteImport.update({
   path: '/acessos',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedAmbienteSoapRoute =
+  AuthenticatedAmbienteSoapRouteImport.update({
+    id: '/ambiente-soap',
+    path: '/ambiente-soap',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedCadenciaRoute = AuthenticatedCadenciaRouteImport.update({
   id: '/cadencia',
   path: '/cadencia',
@@ -77,6 +85,12 @@ const AuthenticatedLotesRoute = AuthenticatedLotesRouteImport.update({
   path: '/lotes',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedNomesClientesRoute =
+  AuthenticatedNomesClientesRouteImport.update({
+    id: '/nomes-clientes',
+    path: '/nomes-clientes',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedNotasRoute = AuthenticatedNotasRouteImport.update({
   id: '/notas',
   path: '/notas',
@@ -121,11 +135,13 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
   '/acessos': typeof AuthenticatedAcessosRoute
+  '/ambiente-soap': typeof AuthenticatedAmbienteSoapRoute
   '/cadencia': typeof AuthenticatedCadenciaRoute
   '/carteira': typeof AuthenticatedCarteiraRoute
   '/conexao-wk': typeof AuthenticatedConexaoWkRoute
   '/faturamento': typeof AuthenticatedFaturamentoRoute
   '/lotes': typeof AuthenticatedLotesRoute
+  '/nomes-clientes': typeof AuthenticatedNomesClientesRoute
   '/notas': typeof AuthenticatedNotasRoute
   '/ordens': typeof AuthenticatedOrdensRoute
   '/pedidos': typeof AuthenticatedPedidosRoute
@@ -139,11 +155,13 @@ export interface FileRoutesByTo {
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
   '/acessos': typeof AuthenticatedAcessosRoute
+  '/ambiente-soap': typeof AuthenticatedAmbienteSoapRoute
   '/cadencia': typeof AuthenticatedCadenciaRoute
   '/carteira': typeof AuthenticatedCarteiraRoute
   '/conexao-wk': typeof AuthenticatedConexaoWkRoute
   '/faturamento': typeof AuthenticatedFaturamentoRoute
   '/lotes': typeof AuthenticatedLotesRoute
+  '/nomes-clientes': typeof AuthenticatedNomesClientesRoute
   '/notas': typeof AuthenticatedNotasRoute
   '/ordens': typeof AuthenticatedOrdensRoute
   '/pedidos': typeof AuthenticatedPedidosRoute
@@ -159,11 +177,13 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
   '/_authenticated/acessos': typeof AuthenticatedAcessosRoute
+  '/_authenticated/ambiente-soap': typeof AuthenticatedAmbienteSoapRoute
   '/_authenticated/cadencia': typeof AuthenticatedCadenciaRoute
   '/_authenticated/carteira': typeof AuthenticatedCarteiraRoute
   '/_authenticated/conexao-wk': typeof AuthenticatedConexaoWkRoute
   '/_authenticated/faturamento': typeof AuthenticatedFaturamentoRoute
   '/_authenticated/lotes': typeof AuthenticatedLotesRoute
+  '/_authenticated/nomes-clientes': typeof AuthenticatedNomesClientesRoute
   '/_authenticated/notas': typeof AuthenticatedNotasRoute
   '/_authenticated/ordens': typeof AuthenticatedOrdensRoute
   '/_authenticated/pedidos': typeof AuthenticatedPedidosRoute
@@ -179,11 +199,13 @@ export interface FileRouteTypes {
     | '/auth'
     | '/reset-password'
     | '/acessos'
+    | '/ambiente-soap'
     | '/cadencia'
     | '/carteira'
     | '/conexao-wk'
     | '/faturamento'
     | '/lotes'
+    | '/nomes-clientes'
     | '/notas'
     | '/ordens'
     | '/pedidos'
@@ -197,11 +219,13 @@ export interface FileRouteTypes {
     | '/auth'
     | '/reset-password'
     | '/acessos'
+    | '/ambiente-soap'
     | '/cadencia'
     | '/carteira'
     | '/conexao-wk'
     | '/faturamento'
     | '/lotes'
+    | '/nomes-clientes'
     | '/notas'
     | '/ordens'
     | '/pedidos'
@@ -216,11 +240,13 @@ export interface FileRouteTypes {
     | '/auth'
     | '/reset-password'
     | '/_authenticated/acessos'
+    | '/_authenticated/ambiente-soap'
     | '/_authenticated/cadencia'
     | '/_authenticated/carteira'
     | '/_authenticated/conexao-wk'
     | '/_authenticated/faturamento'
     | '/_authenticated/lotes'
+    | '/_authenticated/nomes-clientes'
     | '/_authenticated/notas'
     | '/_authenticated/ordens'
     | '/_authenticated/pedidos'
@@ -275,6 +301,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAcessosRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/ambiente-soap': {
+      id: '/_authenticated/ambiente-soap'
+      path: '/ambiente-soap'
+      fullPath: '/ambiente-soap'
+      preLoaderRoute: typeof AuthenticatedAmbienteSoapRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/cadencia': {
       id: '/_authenticated/cadencia'
       path: '/cadencia'
@@ -308,6 +341,13 @@ declare module '@tanstack/react-router' {
       path: '/lotes'
       fullPath: '/lotes'
       preLoaderRoute: typeof AuthenticatedLotesRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/nomes-clientes': {
+      id: '/_authenticated/nomes-clientes'
+      path: '/nomes-clientes'
+      fullPath: '/nomes-clientes'
+      preLoaderRoute: typeof AuthenticatedNomesClientesRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_authenticated/notas': {
@@ -364,11 +404,13 @@ declare module '@tanstack/react-router' {
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAcessosRoute: typeof AuthenticatedAcessosRoute
+  AuthenticatedAmbienteSoapRoute: typeof AuthenticatedAmbienteSoapRoute
   AuthenticatedCadenciaRoute: typeof AuthenticatedCadenciaRoute
   AuthenticatedCarteiraRoute: typeof AuthenticatedCarteiraRoute
   AuthenticatedConexaoWkRoute: typeof AuthenticatedConexaoWkRoute
   AuthenticatedFaturamentoRoute: typeof AuthenticatedFaturamentoRoute
   AuthenticatedLotesRoute: typeof AuthenticatedLotesRoute
+  AuthenticatedNomesClientesRoute: typeof AuthenticatedNomesClientesRoute
   AuthenticatedNotasRoute: typeof AuthenticatedNotasRoute
   AuthenticatedOrdensRoute: typeof AuthenticatedOrdensRoute
   AuthenticatedPedidosRoute: typeof AuthenticatedPedidosRoute
@@ -379,11 +421,13 @@ interface AuthenticatedRouteRouteChildren {
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAcessosRoute: AuthenticatedAcessosRoute,
+  AuthenticatedAmbienteSoapRoute: AuthenticatedAmbienteSoapRoute,
   AuthenticatedCadenciaRoute: AuthenticatedCadenciaRoute,
   AuthenticatedCarteiraRoute: AuthenticatedCarteiraRoute,
   AuthenticatedConexaoWkRoute: AuthenticatedConexaoWkRoute,
   AuthenticatedFaturamentoRoute: AuthenticatedFaturamentoRoute,
   AuthenticatedLotesRoute: AuthenticatedLotesRoute,
+  AuthenticatedNomesClientesRoute: AuthenticatedNomesClientesRoute,
   AuthenticatedNotasRoute: AuthenticatedNotasRoute,
   AuthenticatedOrdensRoute: AuthenticatedOrdensRoute,
   AuthenticatedPedidosRoute: AuthenticatedPedidosRoute,

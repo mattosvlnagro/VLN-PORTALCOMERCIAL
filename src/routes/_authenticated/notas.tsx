@@ -26,6 +26,7 @@ import { emParalelo, mesesDoPeriodo } from "@/lib/periodo";
 import {
   listarNotasWk,
   notasDevolvidasWk,
+  itensNotasWk,
   produtosDasNotasWk,
   type NotaDevolvida,
 } from "@/lib/notas.functions";
@@ -521,34 +522,88 @@ function Pagina() {
     },
   ];
 
-  function exportarCsv() {
-    const colunasCsv = colunas.filter((c) => c.key !== "danfe");
-    const cab = colunasCsv.map((c) => c.label).concat("Chave de acesso");
-    const linhas = ordenadas.map((n) =>
-      colunasCsv
-        .map((c) => {
+  const [exportando, setExportando] = useState("");
+  const [erroExport, setErroExport] = useState("");
+
+  /** CSV com uma linha por produto da nota (itens lidos do WK em partes de 7 dias). */
+  async function exportarCsv() {
+    setErroExport("");
+    try {
+      const partes: [string, string][] = [];
+      let d = new Date(`${periodo[0]}T12:00:00`);
+      while (iso(d) <= periodo[1]) {
+        const f = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 6, 12);
+        partes.push([iso(d), iso(f) < periodo[1] ? iso(f) : periodo[1]]);
+        d = new Date(f.getFullYear(), f.getMonth(), f.getDate() + 1, 12);
+      }
+      const itensPorNota = new Map<string, Awaited<ReturnType<typeof itensNotasWk>>>();
+      for (const [i, [a, b]] of partes.entries()) {
+        setExportando(`${i + 1}/${partes.length}`);
+        for (const it of await itensNotasWk({ data: { inicio: a, fim: b } })) {
+          const l = itensPorNota.get(it.notaId);
+          if (l) l.push(it);
+          else itensPorNota.set(it.notaId, [it]);
+        }
+      }
+      const colunasCsv = colunas.filter((c) => c.key !== "danfe" && c.key !== "produtos");
+      const num = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 3 });
+      const cab = colunasCsv
+        .map((c) => c.label)
+        .concat([
+          "Item",
+          "Cód. produto",
+          "Produto",
+          "Un.",
+          "CFOP do item",
+          "Quantidade",
+          "Valor do item",
+          "Peso líquido (kg)",
+          "Chave de acesso",
+        ]);
+      const linhas: string[][] = [];
+      for (const n of ordenadas) {
+        const base = colunasCsv.map((c) => {
           const v = n[c.key as keyof NotaLinha];
           if (c.key === "data") return dataBR(v);
           if (typeof v === "number") return v.toLocaleString("pt-BR", { maximumFractionDigits: 2 });
           return String(v ?? "");
-        })
-        .concat(n.chave),
-    );
-    const csv = [cab, ...linhas]
-      .map((l) => l.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(";"))
-      .join("\r\n");
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" }));
-    a.download = `notas-wk_${periodo[0]}_${periodo[1]}.csv`;
-    a.click();
-    URL.revokeObjectURL(a.href);
+        });
+        const itens = itensPorNota.get(n.id) ?? [];
+        if (!itens.length) linhas.push([...base, "", "", "", "", "", "", "", "", n.chave]);
+        for (const it of itens)
+          linhas.push([
+            ...base,
+            String(it.item),
+            it.codigo,
+            it.produto,
+            it.unidade,
+            it.cfop,
+            num(it.quantidade),
+            num(it.valorTotal),
+            num(it.pesoLiquido),
+            n.chave,
+          ]);
+      }
+      const csv = [cab, ...linhas]
+        .map((l) => l.map((x) => `"${String(x).replace(/"/g, '""')}"`).join(";"))
+        .join("\r\n");
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" }));
+      a.download = `notas-wk-por-produto_${periodo[0]}_${periodo[1]}.csv`;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    } catch (e) {
+      setErroExport(e instanceof Error ? e.message : String(e));
+    } finally {
+      setExportando("");
+    }
   }
 
   const erro = q.error instanceof Error ? q.error.message : q.error ? String(q.error) : "";
 
   return (
     <PageGuard page="wk_notas">
-      <div className="space-y-4">
+      <div className="space-y-3">
         <PageHeader
           title="Notas Fiscais"
           subtitle="Todas as notas fiscais do WK Radar: vendas, devoluções, bonificações e remessas"
@@ -563,8 +618,12 @@ function Pagina() {
                   void q.refetch();
                 }}
               />
-              <Button variant="outline" onClick={exportarCsv} disabled={!ordenadas.length}>
-                Exportar CSV
+              <Button
+                variant="outline"
+                onClick={() => void exportarCsv()}
+                disabled={!ordenadas.length || Boolean(exportando)}
+              >
+                {exportando ? `Lendo produtos ${exportando}…` : "Exportar CSV (por produto)"}
               </Button>
             </div>
           }
@@ -625,6 +684,11 @@ function Pagina() {
         {erro ? (
           <div className="rounded-xl border border-[#F2C7C3] bg-[#FBE4E2] px-4 py-3 text-sm text-[#B3261E]">
             Não foi possível ler as notas do WK: {erro}
+          </div>
+        ) : null}
+        {erroExport ? (
+          <div className="rounded-xl border border-[#F2C7C3] bg-[#FBE4E2] px-4 py-3 text-sm text-[#B3261E]">
+            Não foi possível exportar com os produtos: {erroExport}
           </div>
         ) : null}
 

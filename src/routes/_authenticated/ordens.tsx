@@ -15,6 +15,8 @@ import {
 } from "@/components/painel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import {
   Dialog,
   DialogContent,
@@ -28,8 +30,13 @@ import {
   alterarStatusOrdem,
   atualizarTransporteOrdem,
   criarOrdem,
+  salvarFaturamentoOrdem,
+  chaveFat,
   type Palete,
   type Transporte,
+  type Faturamento,
+  type FaturamentoItem,
+  type LoteFat,
   listarOrdens,
   reservasOrdens,
   pesosProdutos,
@@ -226,6 +233,168 @@ function CamposTransporte({
   );
 }
 
+/* --------------------- colunas da lista (por usuário) --------------------- */
+
+const DEF_COLUNAS: Record<string, Coluna> = {
+  numero: { key: "numero", label: "Ordem", render: (r) => <b>#{String(r["numero"])}</b> },
+  criadoEm: {
+    key: "criadoEm",
+    label: "Criada em",
+    render: (r) => dataBR(String(r["criadoEm"]).slice(0, 10)),
+  },
+  transportadora: { key: "transportadora", label: "Transportadora", className: "min-w-[200px]" },
+  motorista: {
+    key: "motorista",
+    label: "Motorista",
+    className: "min-w-[180px]",
+    render: (r) => String(r["motorista"] || "—"),
+  },
+  placa: {
+    key: "placa",
+    label: "Placas",
+    className: "whitespace-nowrap",
+    render: (r) => String(r["placa"] || "—"),
+  },
+  dataPrevista: {
+    key: "dataPrevista",
+    label: "Carregamento previsto",
+    render: (r) => dataBR(r["dataPrevista"]),
+  },
+  qtdCargas: { key: "qtdCargas", label: "Cargas", align: "right" },
+  pedidos: { key: "pedidos", label: "Pedidos", className: "min-w-[160px]" },
+  clientes: { key: "clientes", label: "Clientes", className: "min-w-[220px]" },
+  total: { key: "total", label: "Quantidade", className: "whitespace-nowrap" },
+  toneladas: {
+    key: "toneladas",
+    label: "Toneladas previstas",
+    align: "right",
+    render: (r) => <b>{tTxt(Number(r["toneladas"]))}</b>,
+  },
+  status: {
+    key: "status",
+    label: "Situação",
+    render: (r) => {
+      const s = STATUS[r["status"] as StatusOrdem];
+      return <Selo tom={s.tom}>{s.label}</Selo>;
+    },
+  },
+  criadoPorEmail: { key: "criadoPorEmail", label: "Criada por" },
+};
+
+const COLUNAS_PADRAO = [
+  "numero",
+  "criadoEm",
+  "transportadora",
+  "motorista",
+  "placa",
+  "dataPrevista",
+  "qtdCargas",
+  "pedidos",
+  "clientes",
+  "total",
+  "toneladas",
+  "status",
+  "criadoPorEmail",
+];
+const CHAVE_COLS = "portal-wk:ordens-colunas";
+function lerCols(): string[] {
+  try {
+    const raw = localStorage.getItem(CHAVE_COLS);
+    if (!raw) return COLUNAS_PADRAO;
+    const arr = (JSON.parse(raw) as unknown[]).filter(
+      (k): k is string => typeof k === "string" && k in DEF_COLUNAS,
+    );
+    return arr.length ? arr : COLUNAS_PADRAO;
+  } catch {
+    return COLUNAS_PADRAO;
+  }
+}
+
+/** Escolher e ordenar as colunas da lista (guardado no navegador do usuário). */
+function SeletorColunas({ sel, onChange }: { sel: string[]; onChange: (s: string[]) => void }) {
+  const visiveis = new Set(sel);
+  const toggle = (k: string) => {
+    if (visiveis.has(k)) {
+      if (sel.length <= 1) return; // mantém ao menos uma coluna
+      onChange(sel.filter((x) => x !== k));
+    } else {
+      onChange([...sel, k]);
+    }
+  };
+  const mover = (i: number, d: -1 | 1) => {
+    const j = i + d;
+    if (j < 0 || j >= sel.length) return;
+    const novo = [...sel];
+    const tmp = novo[i]!;
+    novo[i] = novo[j]!;
+    novo[j] = tmp;
+    onChange(novo);
+  };
+  const ocultas = Object.keys(DEF_COLUNAS).filter((k) => !visiveis.has(k));
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <Button variant="outline">Colunas</Button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 p-0">
+        <div className="max-h-[70vh] overflow-y-auto p-2">
+          <div className="px-1 pb-1 text-xs font-medium text-muted-foreground">
+            Visíveis · ordene com ↑ ↓
+          </div>
+          {sel.map((k, i) => (
+            <div
+              key={k}
+              className="flex items-center gap-1.5 rounded-md px-1 py-1 text-sm hover:bg-secondary/60"
+            >
+              <Checkbox checked onCheckedChange={() => toggle(k)} />
+              <span className="min-w-0 flex-1 truncate">{DEF_COLUNAS[k]?.label}</span>
+              <button
+                type="button"
+                className="px-1 text-muted-foreground disabled:opacity-30"
+                disabled={i === 0}
+                onClick={() => mover(i, -1)}
+                aria-label="Subir"
+              >
+                ↑
+              </button>
+              <button
+                type="button"
+                className="px-1 text-muted-foreground disabled:opacity-30"
+                disabled={i === sel.length - 1}
+                onClick={() => mover(i, 1)}
+                aria-label="Descer"
+              >
+                ↓
+              </button>
+            </div>
+          ))}
+          {ocultas.length ? (
+            <>
+              <div className="px-1 pb-1 pt-3 text-xs font-medium text-muted-foreground">
+                Ocultas
+              </div>
+              {ocultas.map((k) => (
+                <div
+                  key={k}
+                  className="flex items-center gap-1.5 rounded-md px-1 py-1 text-sm hover:bg-secondary/60"
+                >
+                  <Checkbox checked={false} onCheckedChange={() => toggle(k)} />
+                  <span className="min-w-0 flex-1 truncate">{DEF_COLUNAS[k]?.label}</span>
+                </div>
+              ))}
+            </>
+          ) : null}
+          <div className="flex justify-end pt-2">
+            <Button size="sm" variant="ghost" onClick={() => onChange([...COLUNAS_PADRAO])}>
+              Restaurar padrão
+            </Button>
+          </div>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 /* ------------------------------ página ------------------------------ */
 
 type Aba = StatusOrdem | "todas";
@@ -278,10 +447,21 @@ function Pagina() {
   const visiveis = aba === "todas" ? lista : lista.filter((o) => o.status === aba);
   const [page, setPage] = useState(0);
   const pageSize = 50;
+  const [colsSel, setColsSel] = useState<string[]>(lerCols);
+  useEffect(() => {
+    try {
+      localStorage.setItem(CHAVE_COLS, JSON.stringify(colsSel));
+    } catch {
+      /* sem localStorage: segue com o padrão da sessão */
+    }
+  }, [colsSel]);
   const rows = visiveis.slice(page * pageSize, (page + 1) * pageSize).map((o) => {
     const itens = o.cargas.flatMap((c) => c.itens);
+    const tr = o.transporte;
     return {
       ...o,
+      motorista: tr.motoristaNome || "",
+      placa: [tr.placa1, tr.placa2, tr.placa3].filter(Boolean).join(" / "),
       qtdCargas: o.cargas.length,
       pedidos: [...new Set(itens.map((i) => i.pedidoNumero))].join(", "),
       clientes: [...new Set(itens.map((i) => i.cliente).filter(Boolean))].join(", "),
@@ -290,48 +470,17 @@ function Pagina() {
     };
   });
 
-  const colunas: Coluna[] = [
-    { key: "numero", label: "Ordem", render: (r) => <b>#{String(r["numero"])}</b> },
-    {
-      key: "criadoEm",
-      label: "Criada em",
-      render: (r) => dataBR(String(r["criadoEm"]).slice(0, 10)),
-    },
-    { key: "transportadora", label: "Transportadora", className: "min-w-[200px]" },
-    {
-      key: "dataPrevista",
-      label: "Carregamento previsto",
-      render: (r) => dataBR(r["dataPrevista"]),
-    },
-    { key: "qtdCargas", label: "Cargas", align: "right" },
-    { key: "pedidos", label: "Pedidos", className: "min-w-[160px]" },
-    { key: "clientes", label: "Clientes", className: "min-w-[220px]" },
-    { key: "total", label: "Quantidade", className: "whitespace-nowrap" },
-    {
-      key: "toneladas",
-      label: "Toneladas previstas",
-      align: "right",
-      render: (r) => <b>{tTxt(Number(r["toneladas"]))}</b>,
-    },
-    {
-      key: "status",
-      label: "Situação",
-      render: (r) => {
-        const s = STATUS[r["status"] as StatusOrdem];
-        return <Selo tom={s.tom}>{s.label}</Selo>;
-      },
-    },
-    { key: "criadoPorEmail", label: "Criada por" },
-  ];
+  const colunas: Coluna[] = colsSel.map((k) => DEF_COLUNAS[k]).filter(Boolean) as Coluna[];
 
   return (
     <PageGuard page="wk_ordens">
-      <div className="space-y-4">
+      <div className="space-y-3">
         <PageHeader
           title="Ordem de carregamento"
           subtitle="Ordens para a transportadora com as cargas e os pedidos · a ordem aberta reserva a quantidade no pedido"
           right={
             <div className="flex items-center gap-2">
+              <SeletorColunas sel={colsSel} onChange={setColsSel} />
               <Button variant="outline" onClick={() => setVerRegras(true)}>
                 Regras de paletização
               </Button>
@@ -813,6 +962,12 @@ function NovaOrdem({
             {pedidos.error instanceof Error ? pedidos.error.message : String(pedidos.error)}
           </p>
         ) : null}
+        {remessas.error ? (
+          <p className="text-xs text-[#B45309]">
+            Não consegui carregar as remessas: a pesquisa pelo cliente de remessa não vai funcionar
+            ({remessas.error instanceof Error ? remessas.error.message : "erro"}).
+          </p>
+        ) : null}
 
         <div className="space-y-3">
           {cargas.map((c, ci) => {
@@ -832,7 +987,13 @@ function NovaOrdem({
                         p.uf,
                         p.produtos,
                         p.representante,
+                        // cliente que recebe (remessa do Pontual): nome, CNPJ, cidade, observação
                         r?.destinatarioNome ?? "",
+                        r?.destinatarioCnpj ?? "",
+                        (r?.destinatarioCnpj ?? "").replace(/\D/g, ""),
+                        r?.destinatarioMunicipio ?? "",
+                        r?.destinatarioUf ?? "",
+                        r?.observacao ?? "",
                       ].join(" "),
                     );
                     return palavras.every((w) => alvo.includes(w));
@@ -888,7 +1049,7 @@ function NovaOrdem({
                 <div className="relative">
                   <Input
                     className="h-8"
-                    placeholder="Incluir pedido: pesquise pelo cliente, CNPJ, número do pedido, cidade ou produto…"
+                    placeholder="Incluir pedido: pesquise pelo cliente (ou cliente de remessa), CNPJ, número do pedido, cidade ou produto…"
                     value={buscaPedido[c.chave] ?? ""}
                     disabled={!pedidos.data}
                     onChange={(e) => setBuscaPedido((b) => ({ ...b, [c.chave]: e.target.value }))}
@@ -1125,7 +1286,7 @@ function ConfirmarCaracteristicas({
   const vazios = blocos.filter((b) => !b.texto.trim()).length;
   return (
     <Dialog open onOpenChange={(v) => (!v && !salvando ? onVoltar() : null)}>
-      <DialogContent className="max-h-[95vh] w-[95vw] max-w-6xl overflow-y-auto">
+      <DialogContent className="max-h-[96vh] w-[96vw] max-w-[1400px] overflow-y-auto">
         <DialogHeader>
           <DialogTitle>Confirmar características do produto</DialogTitle>
           <DialogDescription>
@@ -1150,7 +1311,13 @@ function ConfirmarCaracteristicas({
                 </div>
               </div>
               <textarea
-                className="min-h-[220px] w-full rounded-md border bg-background p-3 font-mono text-sm leading-relaxed"
+                className="min-h-[320px] w-full resize-y rounded-md border bg-background p-3 font-mono text-sm leading-relaxed"
+                rows={Math.max(
+                  14,
+                  b.texto
+                    .split("\n")
+                    .reduce((n, l) => n + Math.max(1, Math.ceil(l.length / 120)), 0) + 2,
+                )}
                 placeholder="Ex.: DENSIDADE RELATIVA 50°C/20°C: 0,891 - 0,899 || COR LOVIBOND … || TEMPERATURA: 50-60°C&#10;TBHQ: 100PPM / ACIDO CITRICO: 25 PPM"
                 value={b.texto}
                 onChange={(e) => set(b.chave, { texto: e.target.value })}
@@ -1459,6 +1626,227 @@ function CaracteristicasClientes({
 
 /* ------------------------------ detalhe ------------------------------ */
 
+/* --------------------- Informação para Faturamento --------------------- */
+
+function FaturamentoSecao({
+  o,
+  podeEditar,
+  onAlterada,
+}: {
+  o: Ordem;
+  podeEditar: boolean;
+  onAlterada: (id: string) => void;
+}) {
+  const itens = o.cargas.flatMap((c) => c.itens);
+  const [nota, setNota] = useState(o.faturamento.nota);
+  const [mapa, setMapa] = useState<Record<string, FaturamentoItem>>(() => ({
+    ...o.faturamento.itens,
+  }));
+  const [aberto, setAberto] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  const [erro, setErro] = useState("");
+  const [salvo, setSalvo] = useState(false);
+
+  const fatDe = (ch: string): FaturamentoItem => mapa[ch] ?? { valor: null, lotes: [] };
+  const setFat = (ch: string, f: FaturamentoItem) => {
+    setSalvo(false);
+    setMapa((p) => ({ ...p, [ch]: f }));
+  };
+  const addLote = (ch: string) => {
+    const f = fatDe(ch);
+    setFat(ch, { ...f, lotes: [...f.lotes, { codigo: "", quantidade: null }] });
+  };
+  const setLote = (ch: string, idx: number, novo: LoteFat) => {
+    const f = fatDe(ch);
+    setFat(ch, { ...f, lotes: f.lotes.map((l, j) => (j === idx ? novo : l)) });
+  };
+  const delLote = (ch: string, idx: number) => {
+    const f = fatDe(ch);
+    setFat(ch, { ...f, lotes: f.lotes.filter((_, j) => j !== idx) });
+  };
+
+  const preenchidos = itens.filter((i) => {
+    const f = mapa[chaveFat(i.pedidoId, i.pedidoItem)];
+    return f && (f.valor != null || f.lotes.some((l) => l.codigo.trim()));
+  }).length;
+
+  async function salvar() {
+    setErro("");
+    setOcupado(true);
+    try {
+      const limpos: Record<string, FaturamentoItem> = {};
+      for (const i of itens) {
+        const ch = chaveFat(i.pedidoId, i.pedidoItem);
+        const f = mapa[ch];
+        if (!f) continue;
+        const lotes = f.lotes.filter((l) => l.codigo.trim());
+        if (f.valor != null || lotes.length) limpos[ch] = { valor: f.valor, lotes };
+      }
+      const fat: Faturamento = { nota: nota.trim(), itens: limpos };
+      await salvarFaturamentoOrdem({ data: { id: o.id, faturamento: fat } });
+      setSalvo(true);
+      onAlterada(o.id);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e));
+    } finally {
+      setOcupado(false);
+    }
+  }
+
+  // modo leitura (sem permissão de edição): só mostra o que está preenchido
+  if (!podeEditar) {
+    if (!preenchidos && !nota.trim()) return null;
+    return (
+      <section className="rounded-xl border p-3">
+        <h3 className="mb-2 text-sm font-semibold">Informação para Faturamento</h3>
+        <div className="space-y-1.5">
+          {itens.map((i) => {
+            const f = mapa[chaveFat(i.pedidoId, i.pedidoItem)];
+            const lotes = f?.lotes.filter((l) => l.codigo.trim()) ?? [];
+            if (!f || (f.valor == null && !lotes.length)) return null;
+            return (
+              <div key={chaveFat(i.pedidoId, i.pedidoItem)} className="text-xs">
+                <b>{i.produto}</b>
+                {f.valor != null ? ` · R$ ${n2(f.valor)}` : ""}
+                {lotes.length
+                  ? ` · lote(s): ${lotes
+                      .map((l) => l.codigo + (l.quantidade != null ? ` (${n2(l.quantidade)})` : ""))
+                      .join(", ")}`
+                  : ""}
+              </div>
+            );
+          })}
+          {nota.trim() ? (
+            <p className="whitespace-pre-line pt-1 text-xs text-muted-foreground">{nota}</p>
+          ) : null}
+        </div>
+      </section>
+    );
+  }
+
+  return (
+    <section className="rounded-xl border p-3">
+      <button
+        type="button"
+        className="flex w-full items-center justify-between text-left"
+        onClick={() => setAberto((v) => !v)}
+      >
+        <h3 className="text-sm font-semibold">
+          Informação para Faturamento
+          <span className="ml-2 font-normal text-muted-foreground">
+            {preenchidos ? `${preenchidos} de ${itens.length} produto(s)` : "não informado"}
+          </span>
+        </h3>
+        <span className="text-xs text-muted-foreground">{aberto ? "ocultar" : "preencher"}</span>
+      </button>
+
+      {aberto ? (
+        <div className="mt-3 space-y-3">
+          {itens.map((i) => {
+            const ch = chaveFat(i.pedidoId, i.pedidoItem);
+            const f = fatDe(ch);
+            return (
+              <div key={ch} className="rounded-lg border p-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="min-w-0 flex-1 text-xs">
+                    <b>{i.produto}</b>
+                    <span className="text-muted-foreground">
+                      {" "}
+                      · Pedido {i.pedidoNumero} item {i.pedidoItem} · {i.cliente}
+                    </span>
+                  </div>
+                  <label className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                    R$
+                    <Input
+                      type="number"
+                      step="0.01"
+                      min="0"
+                      className="h-8 w-28"
+                      value={f.valor ?? ""}
+                      onChange={(e) =>
+                        setFat(ch, {
+                          ...f,
+                          valor: e.target.value === "" ? null : Number(e.target.value),
+                        })
+                      }
+                    />
+                  </label>
+                </div>
+                <div className="mt-2 space-y-1.5">
+                  {f.lotes.map((l, idx) => (
+                    <div key={idx} className="flex items-center gap-2">
+                      <Input
+                        className="h-8 flex-1"
+                        placeholder="Lote (ex.: 26L06-01)"
+                        value={l.codigo}
+                        onChange={(e) =>
+                          setLote(ch, idx, { ...l, codigo: e.target.value.toUpperCase() })
+                        }
+                      />
+                      <Input
+                        type="number"
+                        step="0.001"
+                        min="0"
+                        className="h-8 w-28"
+                        placeholder="Qtde"
+                        value={l.quantidade ?? ""}
+                        onChange={(e) =>
+                          setLote(ch, idx, {
+                            ...l,
+                            quantidade: e.target.value === "" ? null : Number(e.target.value),
+                          })
+                        }
+                      />
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 px-2 text-[#B3261E]"
+                        onClick={() => delLote(ch, idx)}
+                      >
+                        remover
+                      </Button>
+                    </div>
+                  ))}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    className="h-7"
+                    onClick={() => addLote(ch)}
+                  >
+                    + lote
+                  </Button>
+                </div>
+              </div>
+            );
+          })}
+
+          <label className="block text-[11px] text-muted-foreground">
+            Observação de faturamento
+            <textarea
+              className="mt-0.5 min-h-[48px] w-full rounded-md border bg-background p-2 text-sm"
+              value={nota}
+              onChange={(e) => {
+                setSalvo(false);
+                setNota(e.target.value);
+              }}
+            />
+          </label>
+
+          {erro ? <p className="text-sm text-[#B3261E]">{erro}</p> : null}
+          <div className="flex items-center justify-end gap-2">
+            {salvo ? <span className="text-xs text-[#1F6B35]">Salvo.</span> : null}
+            <Button size="sm" onClick={() => void salvar()} disabled={ocupado}>
+              {ocupado ? "Salvando…" : "Salvar faturamento"}
+            </Button>
+          </div>
+        </div>
+      ) : null}
+    </section>
+  );
+}
+
 function DetalheOrdem({
   ordem,
   podeEditar,
@@ -1476,8 +1864,42 @@ function DetalheOrdem({
   const [erro, setErro] = useState("");
   const [editTransp, setEditTransp] = useState<Transporte | null>(null);
   const [obsEdit, setObsEdit] = useState("");
+  const caracOrdem = useCaracteristicas(Boolean(ordem));
+  const remessasOrdem = useQuery({
+    queryKey: ["pedidos-remessa"],
+    queryFn: () => listarRemessas(),
+    staleTime: 60_000,
+    retry: false,
+    enabled: Boolean(ordem),
+  });
   if (!ordem) return null;
   const o = ordem;
+
+  /** ordens antigas (ou criadas sem confirmar): traz da base as características dos clientes */
+  function inserirCaracteristicas() {
+    const vistos = new Map<string, { titulo: string; texto: string }>();
+    for (const i of o.cargas.flatMap((c) => c.itens)) {
+      if (!(i.quantidade > 0) || i.categoria !== "Granel") continue;
+      const r = remessasOrdem.data?.[i.pedidoId];
+      const nome = r?.destinatarioNome || i.cliente;
+      const cnpj = r ? r.destinatarioCnpj : i.clienteCnpj;
+      const chave = `${chaveCliente(cnpj ?? "", nome)}|${i.produtoCodigo}`;
+      if (vistos.has(chave)) continue;
+      const achou = acharCaracteristica(caracOrdem.data ?? [], cnpj ?? "", nome, i.produtoCodigo);
+      if (achou?.descricao.trim())
+        vistos.set(chave, { titulo: `${nome} - ${i.produto}`, texto: achou.descricao.trim() });
+    }
+    const blocos = [...vistos.values()];
+    if (!blocos.length) {
+      setErro("Não há características cadastradas para os clientes granel desta ordem.");
+      return;
+    }
+    setErro("");
+    const carac = blocos
+      .map((b) => (blocos.length > 1 ? `${b.titulo}:\n${b.texto}` : b.texto))
+      .join("\n\n");
+    setObsEdit((atual) => [atual.trim(), carac].filter(Boolean).join("\n\n"));
+  }
   const tr = o.transporte;
   const temTransp = Boolean(tr.motoristaNome || tr.placa1 || tr.proprietarioNome);
 
@@ -1570,10 +1992,15 @@ function DetalheOrdem({
           {editTransp ? (
             <div className="space-y-2">
               <CamposTransporte valor={editTransp} onChange={setEditTransp} />
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-muted-foreground">Observação</span>
+                <Button size="sm" variant="outline" type="button" onClick={inserirCaracteristicas}>
+                  Inserir características do cadastro
+                </Button>
+              </div>
               <label className="block text-[11px] text-muted-foreground">
-                Observação
                 <textarea
-                  className="mt-0.5 min-h-[48px] w-full rounded-md border bg-background p-2 text-sm"
+                  className="mt-0.5 min-h-[120px] w-full rounded-md border bg-background p-2 text-sm"
                   value={obsEdit}
                   onChange={(e) => setObsEdit(e.target.value)}
                 />
@@ -1677,6 +2104,8 @@ function DetalheOrdem({
             </div>
           </section>
         ))}
+
+        <FaturamentoSecao o={o} podeEditar={podeEditar} onAlterada={onAlterada} />
 
         {erro ? <p className="text-sm text-[#B3261E]">{erro}</p> : null}
         {podeEditar ? (
