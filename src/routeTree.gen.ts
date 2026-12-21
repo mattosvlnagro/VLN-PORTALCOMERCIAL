@@ -20,6 +20,7 @@ import { Route as AuthenticatedCarteiraRouteImport } from './routes/_authenticat
 import { Route as AuthenticatedConexaoWkRouteImport } from './routes/_authenticated/conexao-wk'
 import { Route as AuthenticatedFaturamentoRouteImport } from './routes/_authenticated/faturamento'
 import { Route as AuthenticatedLotesRouteImport } from './routes/_authenticated/lotes'
+import { Route as AuthenticatedMotoristasRouteImport } from './routes/_authenticated/motoristas'
 import { Route as AuthenticatedNomesClientesRouteImport } from './routes/_authenticated/nomes-clientes'
 import { Route as AuthenticatedNotasRouteImport } from './routes/_authenticated/notas'
 import { Route as AuthenticatedOrdensRouteImport } from './routes/_authenticated/ordens'
@@ -85,6 +86,11 @@ const AuthenticatedLotesRoute = AuthenticatedLotesRouteImport.update({
   path: '/lotes',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedMotoristasRoute = AuthenticatedMotoristasRouteImport.update({
+  id: '/motoristas',
+  path: '/motoristas',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const AuthenticatedNomesClientesRoute =
   AuthenticatedNomesClientesRouteImport.update({
     id: '/nomes-clientes',
@@ -141,6 +147,7 @@ export interface FileRoutesByFullPath {
   '/conexao-wk': typeof AuthenticatedConexaoWkRoute
   '/faturamento': typeof AuthenticatedFaturamentoRoute
   '/lotes': typeof AuthenticatedLotesRoute
+  '/motoristas': typeof AuthenticatedMotoristasRoute
   '/nomes-clientes': typeof AuthenticatedNomesClientesRoute
   '/notas': typeof AuthenticatedNotasRoute
   '/ordens': typeof AuthenticatedOrdensRoute
@@ -161,6 +168,7 @@ export interface FileRoutesByTo {
   '/conexao-wk': typeof AuthenticatedConexaoWkRoute
   '/faturamento': typeof AuthenticatedFaturamentoRoute
   '/lotes': typeof AuthenticatedLotesRoute
+  '/motoristas': typeof AuthenticatedMotoristasRoute
   '/nomes-clientes': typeof AuthenticatedNomesClientesRoute
   '/notas': typeof AuthenticatedNotasRoute
   '/ordens': typeof AuthenticatedOrdensRoute
@@ -183,6 +191,7 @@ export interface FileRoutesById {
   '/_authenticated/conexao-wk': typeof AuthenticatedConexaoWkRoute
   '/_authenticated/faturamento': typeof AuthenticatedFaturamentoRoute
   '/_authenticated/lotes': typeof AuthenticatedLotesRoute
+  '/_authenticated/motoristas': typeof AuthenticatedMotoristasRoute
   '/_authenticated/nomes-clientes': typeof AuthenticatedNomesClientesRoute
   '/_authenticated/notas': typeof AuthenticatedNotasRoute
   '/_authenticated/ordens': typeof AuthenticatedOrdensRoute
@@ -205,6 +214,7 @@ export interface FileRouteTypes {
     | '/conexao-wk'
     | '/faturamento'
     | '/lotes'
+    | '/motoristas'
     | '/nomes-clientes'
     | '/notas'
     | '/ordens'
@@ -225,6 +235,7 @@ export interface FileRouteTypes {
     | '/conexao-wk'
     | '/faturamento'
     | '/lotes'
+    | '/motoristas'
     | '/nomes-clientes'
     | '/notas'
     | '/ordens'
@@ -246,6 +257,7 @@ export interface FileRouteTypes {
     | '/_authenticated/conexao-wk'
     | '/_authenticated/faturamento'
     | '/_authenticated/lotes'
+    | '/_authenticated/motoristas'
     | '/_authenticated/nomes-clientes'
     | '/_authenticated/notas'
     | '/_authenticated/ordens'
@@ -343,6 +355,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedLotesRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/motoristas': {
+      id: '/_authenticated/motoristas'
+      path: '/motoristas'
+      fullPath: '/motoristas'
+      preLoaderRoute: typeof AuthenticatedMotoristasRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/nomes-clientes': {
       id: '/_authenticated/nomes-clientes'
       path: '/nomes-clientes'
@@ -410,6 +429,7 @@ interface AuthenticatedRouteRouteChildren {
   AuthenticatedConexaoWkRoute: typeof AuthenticatedConexaoWkRoute
   AuthenticatedFaturamentoRoute: typeof AuthenticatedFaturamentoRoute
   AuthenticatedLotesRoute: typeof AuthenticatedLotesRoute
+  AuthenticatedMotoristasRoute: typeof AuthenticatedMotoristasRoute
   AuthenticatedNomesClientesRoute: typeof AuthenticatedNomesClientesRoute
   AuthenticatedNotasRoute: typeof AuthenticatedNotasRoute
   AuthenticatedOrdensRoute: typeof AuthenticatedOrdensRoute
@@ -427,6 +447,7 @@ const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedConexaoWkRoute: AuthenticatedConexaoWkRoute,
   AuthenticatedFaturamentoRoute: AuthenticatedFaturamentoRoute,
   AuthenticatedLotesRoute: AuthenticatedLotesRoute,
+  AuthenticatedMotoristasRoute: AuthenticatedMotoristasRoute,
   AuthenticatedNomesClientesRoute: AuthenticatedNomesClientesRoute,
   AuthenticatedNotasRoute: AuthenticatedNotasRoute,
   AuthenticatedOrdensRoute: AuthenticatedOrdensRoute,

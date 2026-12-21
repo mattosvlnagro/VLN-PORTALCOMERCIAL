@@ -49,6 +49,14 @@ export const STATUS: Record<StatusCadencia, InfoStatus> = {
     fundo: "#FDF0E4",
     tom: "aviso",
   },
+  AGUARDANDO_LAUDO: {
+    label: "Aguardando laudo",
+    curto: "Aguard. laudo",
+    descricao: "Carregado e faturado, aguarda o laudo",
+    cor: "#7C3AED",
+    fundo: "#F1EAFE",
+    tom: "aviso",
+  },
   FINALIZADO: {
     label: "Finalizado (saiu)",
     curto: "Finalizado",
@@ -72,6 +80,7 @@ export const ORDEM_STATUS: StatusCadencia[] = [
   "PATIO",
   "EMBARQUE",
   "AGUARDANDO_PEDIDO",
+  "AGUARDANDO_LAUDO",
   "FINALIZADO",
   "CANCELADO",
 ];
@@ -91,10 +100,10 @@ export function infoStatus(s: StatusCadencia, movimento?: string): InfoStatus {
   return STATUS[s];
 }
 
-/** Status que o veículo pode ter (a descarga não tem ordem nem "aguardando pedido"). */
+/** Status que o veículo pode ter (a descarga não tem ordem, "aguardando pedido" nem laudo). */
 export const statusDoMovimento = (movimento?: string) =>
   movimento === "DESCARREGAR"
-    ? ORDEM_STATUS.filter((s) => s !== "AGUARDANDO_PEDIDO")
+    ? ORDEM_STATUS.filter((s) => s !== "AGUARDANDO_PEDIDO" && s !== "AGUARDANDO_LAUDO")
     : ORDEM_STATUS;
 
 /** Próximo passo do fluxo (a descarga não espera pedido para faturar). */
@@ -107,6 +116,8 @@ export function proximo(v: VeiculoCadencia): StatusCadencia | null {
     case "EMBARQUE":
       return v.movimento === "DESCARREGAR" ? "FINALIZADO" : "AGUARDANDO_PEDIDO";
     case "AGUARDANDO_PEDIDO":
+      return "AGUARDANDO_LAUDO";
+    case "AGUARDANDO_LAUDO":
       return "FINALIZADO";
     default:
       return null;
@@ -119,6 +130,7 @@ export const horariosVeiculo = (v: VeiculoCadencia): [StatusCadencia, string | n
   ["PATIO", v.patioEm],
   ["EMBARQUE", v.embarqueEm],
   ["AGUARDANDO_PEDIDO", v.aguardandoPedidoEm],
+  ["AGUARDANDO_LAUDO", v.aguardandoLaudoEm],
   ["FINALIZADO", v.saida],
 ];
 

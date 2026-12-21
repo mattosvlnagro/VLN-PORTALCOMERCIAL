@@ -2,7 +2,7 @@
  * Quadro da Cadência (colunas por status) e blocos do detalhe do veículo.
  * Usado na página Cadência (logada) e na página pública (só leitura).
  */
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import {
   ArrowDownToLine,
   ArrowRight,
@@ -10,9 +10,12 @@ import {
   Clock,
   DoorOpen,
   FileDown,
+  FlaskConical,
   Hourglass,
   ParkingSquare,
+  Droplets,
   Pencil,
+  Wrench,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Selo } from "@/components/painel";
@@ -46,12 +49,17 @@ interface Coluna {
   fundo: string;
   icone: ReactNode;
   filtro: (v: VeiculoCadencia) => boolean;
+  /** status em que o veículo fica ao ser solto na coluna */
+  status: StatusCadencia;
+  /** coluna exclusiva de um tipo de movimento */
+  movimento?: "CARREGAR" | "DESCARREGAR";
 }
 
 /** Colunas do quadro (o embarque é dividido em carga e descarga). */
 const COLUNAS: Coluna[] = [
   {
     chave: "checkin",
+    status: "CHECKIN",
     titulo: "Check-in",
     sub: "Motorista chegou",
     cor: STATUS.CHECKIN.cor,
@@ -61,6 +69,7 @@ const COLUNAS: Coluna[] = [
   },
   {
     chave: "patio",
+    status: "PATIO",
     titulo: "No pátio",
     sub: "Com ordem de carregamento",
     cor: STATUS.PATIO.cor,
@@ -70,6 +79,8 @@ const COLUNAS: Coluna[] = [
   },
   {
     chave: "carga",
+    status: "EMBARQUE",
+    movimento: "CARREGAR",
     titulo: "Carregando",
     sub: "Embarque · dentro da fábrica",
     cor: STATUS.EMBARQUE.cor,
@@ -79,6 +90,8 @@ const COLUNAS: Coluna[] = [
   },
   {
     chave: "pedido",
+    status: "AGUARDANDO_PEDIDO",
+    movimento: "CARREGAR",
     titulo: "Aguardando pedido",
     sub: "Carregado, aguarda faturar",
     cor: STATUS.AGUARDANDO_PEDIDO.cor,
@@ -87,7 +100,20 @@ const COLUNAS: Coluna[] = [
     filtro: (v) => v.status === "AGUARDANDO_PEDIDO",
   },
   {
+    chave: "laudo",
+    status: "AGUARDANDO_LAUDO",
+    movimento: "CARREGAR",
+    titulo: "Aguardando laudo",
+    sub: "Carregado, aguarda o laudo",
+    cor: STATUS.AGUARDANDO_LAUDO.cor,
+    fundo: STATUS.AGUARDANDO_LAUDO.fundo,
+    icone: <FlaskConical className="h-4 w-4" />,
+    filtro: (v) => v.status === "AGUARDANDO_LAUDO",
+  },
+  {
     chave: "descarga",
+    status: "EMBARQUE",
+    movimento: "DESCARREGAR",
     titulo: "Descarregando",
     sub: "Embarque · dentro da fábrica",
     cor: "#0E7490",
@@ -108,6 +134,7 @@ export function QuadroCadencia({
   regra,
   onAbrir,
   onEditar,
+  onSinalizar,
   onMudar,
   onImprimir,
 }: {
@@ -122,16 +149,29 @@ export function QuadroCadencia({
   regra?: BuscaRegra;
   onAbrir: (v: VeiculoCadencia) => void;
   onEditar?: (v: VeiculoCadencia) => void;
+  onSinalizar?: (v: VeiculoCadencia) => void;
   onMudar?: (v: VeiculoCadencia, s: StatusCadencia) => void;
   onImprimir: (o: Ordem) => void;
 }) {
   const ativos = veiculos.filter((v) => ATIVO(v.status));
+  const [arrastando, setArrastando] = useState<VeiculoCadencia | null>(null);
+  const [sobre, setSobre] = useState("");
+  const arrastavel = podeEditar && !!onMudar;
+  /** a coluna aceita o veículo arrastado? (outra coluna, movimento compatível) */
+  const aceita = (c: Coluna) =>
+    !!arrastando && !c.filtro(arrastando) && (!c.movimento || c.movimento === arrastando.movimento);
+  function soltar(c: Coluna) {
+    const v = arrastando;
+    setArrastando(null);
+    setSobre("");
+    if (v && onMudar && aceita(c)) onMudar(v, c.status);
+  }
   return (
     <div className="-mx-1 overflow-x-auto pb-2">
       <div
         className={
           "grid gap-3 px-1 " +
-          (semCheckin ? "min-w-[920px] grid-cols-4" : "min-w-[1150px] grid-cols-5")
+          (semCheckin ? "min-w-[1100px] grid-cols-5" : "min-w-[1320px] grid-cols-6")
         }
       >
         {COLUNAS.filter((c) => !(semCheckin && c.chave === "checkin")).map((c) => {
@@ -141,7 +181,30 @@ export function QuadroCadencia({
           return (
             <section
               key={c.chave}
-              className="flex max-h-[72vh] min-h-[320px] flex-col overflow-hidden rounded-xl border bg-card shadow-[0_1px_2px_rgba(16,32,21,0.04)]"
+              className={
+                "flex max-h-[72vh] min-h-[320px] flex-col overflow-hidden rounded-xl border bg-card shadow-[0_1px_2px_rgba(16,32,21,0.04)] transition-shadow " +
+                (arrastando && aceita(c)
+                  ? sobre === c.chave
+                    ? "ring-2 ring-offset-1"
+                    : "opacity-100 ring-1 ring-dashed"
+                  : arrastando
+                    ? "opacity-50"
+                    : "")
+              }
+              style={arrastando && aceita(c) ? { ["--tw-ring-color" as string]: c.cor } : undefined}
+              onDragOver={(e) => {
+                if (!aceita(c)) return;
+                e.preventDefault();
+                e.dataTransfer.dropEffect = "move";
+                if (sobre !== c.chave) setSobre(c.chave);
+              }}
+              onDragLeave={(e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSobre("");
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                soltar(c);
+              }}
             >
               <header
                 className="flex items-start justify-between gap-2 border-b px-3 py-2.5"
@@ -149,13 +212,13 @@ export function QuadroCadencia({
               >
                 <div className="min-w-0">
                   <h2
-                    className="flex items-center gap-1.5 text-[13px] font-semibold"
+                    className="flex items-center gap-1.5 text-[12px] font-semibold"
                     style={{ color: c.cor }}
                   >
                     {c.icone}
                     {c.titulo}
                   </h2>
-                  <p className="text-[11px] text-muted-foreground">{c.sub}</p>
+                  <p className="text-[10px] text-muted-foreground">{c.sub}</p>
                 </div>
                 <span
                   className="rounded-md px-2 py-0.5 text-xs font-bold text-white"
@@ -176,8 +239,14 @@ export function QuadroCadencia({
                       regra={regra}
                       podeEditar={podeEditar}
                       ocupado={ocupadoId === v.id}
+                      arrastavel={arrastavel && ocupadoId !== v.id}
+                      onArrastar={(a) => {
+                        setArrastando(a ? v : null);
+                        if (!a) setSobre("");
+                      }}
                       onAbrir={() => onAbrir(v)}
                       {...(onEditar ? { onEditar: () => onEditar(v) } : {})}
+                      {...(onSinalizar ? { onSinalizar: () => onSinalizar(v) } : {})}
                       {...(onMudar ? { onMudar: (s: StatusCadencia) => onMudar(v, s) } : {})}
                       onImprimir={onImprimir}
                     />
@@ -204,8 +273,11 @@ function CartaoVeiculo({
   regra,
   podeEditar,
   ocupado,
+  arrastavel,
+  onArrastar,
   onAbrir,
   onEditar,
+  onSinalizar,
   onMudar,
   onImprimir,
 }: {
@@ -216,8 +288,11 @@ function CartaoVeiculo({
   regra: BuscaRegra | undefined;
   podeEditar: boolean;
   ocupado: boolean;
+  arrastavel: boolean;
+  onArrastar: (ativo: boolean) => void;
   onAbrir: () => void;
   onEditar?: () => void;
+  onSinalizar?: () => void;
   onMudar?: (s: StatusCadencia) => void;
   onImprimir: (o: Ordem) => void;
 }) {
@@ -226,39 +301,93 @@ function CartaoVeiculo({
   // capacidade = o que a OC gerou (t · pallets); sem OC, a capacidade do veículo
   const capTxt =
     textoCapacidadeOrdens(ordens, pesos, regra) ||
-    (v.capacidade != null ? `${num(v.capacidade)} t` : "");
+    (v.movimento === "DESCARREGAR" && v.quantidadeDescarga != null
+      ? `${num(v.quantidadeDescarga)} t`
+      : v.capacidade != null
+        ? `${num(v.capacidade)} t`
+        : "");
   const h = horas(v.statusEm);
   const corEspera = h >= 6 ? "text-[#B3261E]" : h >= 2 ? "text-[#8A5300]" : "text-muted-foreground";
   const semOrdem = v.movimento === "CARREGAR" && !ordens.length && v.status !== "CHECKIN";
   return (
     <article
-      className="cursor-pointer rounded-lg border bg-background p-2.5 text-xs shadow-sm transition-shadow hover:shadow-md"
-      style={{ borderLeft: `3px solid ${cor}` }}
+      draggable={arrastavel}
+      onDragStart={(e) => {
+        e.dataTransfer.effectAllowed = "move";
+        e.dataTransfer.setData("text/plain", v.id);
+        onArrastar(true);
+      }}
+      onDragEnd={() => onArrastar(false)}
+      className={
+        (arrastavel ? "cursor-grab active:cursor-grabbing " : "cursor-pointer ") +
+        "rounded-md border bg-background px-2 py-1 text-[9px] leading-tight shadow-sm transition-shadow hover:shadow-md"
+      }
+      style={
+        v.sinalizacao
+          ? { border: "2px solid #B3261E", background: "#FFF6F5" }
+          : { borderLeft: `3px solid ${cor}` }
+      }
       onClick={onAbrir}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="font-mono text-[15px] font-bold tracking-wide text-foreground">
-          {v.placa}
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex min-w-0 items-baseline gap-1.5">
+          <span className="font-mono text-[11px] font-bold tracking-wide text-foreground">
+            {v.placa}
+          </span>
         </div>
         <span
           className={
-            "rounded-full px-2 py-0.5 text-[10px] font-semibold " +
+            "shrink-0 rounded-full px-1.5 py-px text-[8px] font-semibold " +
             (v.movimento === "CARREGAR"
               ? "bg-[#E3F1E4] text-[#1F6B35]"
               : "bg-[#E0F2F6] text-[#0E7490]")
           }
         >
           {v.movimento === "CARREGAR" ? "Carregar" : "Descarregar"}
+          {v.operacao ? ` · ${v.operacao}` : ""}
         </span>
       </div>
-      {v.placaCarreta || v.placaCentral ? (
-        <div className="font-mono text-[11px] text-muted-foreground" title="Carreta / central">
-          + {[v.placaCarreta, v.placaCentral].filter(Boolean).join(" / ")}
+      {v.transportadora ? (
+        <div
+          className="mt-0.5 text-[10px] font-semibold leading-snug text-foreground"
+          title={`Transportadora: ${v.transportadora}`}
+        >
+          {v.transportadora}
         </div>
       ) : null}
-      <dl className="mt-1 space-y-0.5">
-        <LinhaCartao r="Motorista" v={v.motorista} />
-        <LinhaCartao r="Transp." v={v.transportadora} />
+      {v.sinalizacao ? (
+        <div
+          className={
+            "mt-0.5 flex items-start gap-1 rounded px-1.5 py-0.5 text-[9px] font-semibold " +
+            (v.sinalizacao === "LAVAGEM"
+              ? "bg-[#E0F2F6] text-[#0E7490]"
+              : "bg-[#FDECC8] text-[#8A5300]")
+          }
+          title={v.sinalizacao === "LAVAGEM" ? "Na lavagem" : `Manutenção: ${v.sinalizacaoObs}`}
+        >
+          {v.sinalizacao === "LAVAGEM" ? (
+            <Droplets className="mt-px h-3 w-3 shrink-0" />
+          ) : (
+            <Wrench className="mt-px h-3 w-3 shrink-0" />
+          )}
+          <span className="min-w-0 break-words">
+            {v.sinalizacao === "LAVAGEM" ? "Na lavagem" : `Manutenção: ${v.sinalizacaoObs}`}
+          </span>
+        </div>
+      ) : null}
+      <dl className="mt-0.5 space-y-px">
+        <div
+          className="truncate"
+          title={`${v.motorista}${v.placaCarreta || v.placaCentral ? ` · ${[v.placaCarreta, v.placaCentral].filter(Boolean).join(" / ")}` : ""}`}
+        >
+          <span className="font-medium">{v.motorista || "—"}</span>
+          {v.placaCarreta || v.placaCentral ? (
+            <span className="font-mono text-[8px] text-muted-foreground">
+              {" "}
+              · {[v.placaCarreta, v.placaCentral].filter(Boolean).join(" / ")}
+            </span>
+          ) : null}
+        </div>
         {carga.produtos.length ? (
           <div>
             <dt className="text-muted-foreground">Produtos{capTxt ? ` · ${capTxt}` : ""}:</dt>
@@ -268,7 +397,7 @@ function CartaoVeiculo({
                 className="truncate font-semibold"
                 title={`${p.codigo} ${p.nome}`}
               >
-                <span className="font-mono text-[10px] font-normal text-muted-foreground">
+                <span className="font-mono text-[9px] font-normal text-muted-foreground">
                   {p.codigo}
                 </span>{" "}
                 {p.quantidade.toLocaleString("pt-BR", { maximumFractionDigits: 3 })} {p.unidade} ·{" "}
@@ -294,26 +423,9 @@ function CartaoVeiculo({
         ) : (
           <LinhaCartao r={v.movimento === "CARREGAR" ? "Destino" : "Origem"} v={v.destino} />
         )}
-        {v.operacao ? (
-          <div className="flex gap-1">
-            <dt className="text-muted-foreground">Operação:</dt>
-            <dd
-              className={
-                "font-semibold " +
-                (v.operacao === "VENDA"
-                  ? "text-[#B3261E]"
-                  : v.operacao === "COMPRA"
-                    ? "text-[#0E7490]"
-                    : "")
-              }
-            >
-              {v.operacao}
-            </dd>
-          </div>
-        ) : null}
       </dl>
       {ordens.length ? (
-        <div className="mt-1.5 flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()}>
+        <div className="mt-1 flex flex-wrap gap-1" onClick={(e) => e.stopPropagation()}>
           {ordens.map((o) => {
             const rot =
               o.status === "aberta"
@@ -334,7 +446,7 @@ function CartaoVeiculo({
                 onClick={() => onImprimir(o)}
                 title={`Ordem #${o.numero} · ${rot} · gerada ${diaHora(o.criadoEm)} · clique para imprimir`}
                 className={
-                  "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold hover:brightness-95 " +
+                  "inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[8px] font-semibold hover:brightness-95 " +
                   cor
                 }
               >
@@ -345,9 +457,9 @@ function CartaoVeiculo({
           })}
         </div>
       ) : semOrdem ? (
-        <p className="mt-1.5 text-[11px] font-medium text-[#B3261E]">Sem ordem de carregamento</p>
+        <p className="mt-1 text-[9px] font-medium text-[#B3261E]">Sem ordem de carregamento</p>
       ) : null}
-      <div className="mt-1.5 flex items-center justify-between gap-2 border-t pt-1.5 text-[11px]">
+      <div className="mt-1 flex items-center justify-between gap-2 border-t pt-1 text-[8px]">
         <span className="text-muted-foreground" title="Check-in (chegada do motorista)">
           Check-in {diaHora(v.checkin)}
         </span>
@@ -360,11 +472,11 @@ function CartaoVeiculo({
         </span>
       </div>
       {podeEditar && onMudar ? (
-        <div className="mt-1.5 flex gap-1" onClick={(e) => e.stopPropagation()}>
+        <div className="mt-1 flex gap-1" onClick={(e) => e.stopPropagation()}>
           {prox ? (
             <Button
               size="sm"
-              className="h-7 min-w-0 flex-1 px-2 text-[11px]"
+              className="h-5 min-w-0 flex-1 px-2 text-[9px]"
               disabled={ocupado}
               onClick={() => onMudar(prox)}
               title={`Mover para ${infoStatus(prox, v.movimento).label}`}
@@ -375,11 +487,23 @@ function CartaoVeiculo({
               <ArrowRight className="ml-1 h-3 w-3 shrink-0" />
             </Button>
           ) : null}
+          {onSinalizar ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className={"h-5 w-6 shrink-0 p-0 " + (v.sinalizacao ? "text-[#8A5300]" : "")}
+              onClick={onSinalizar}
+              aria-label="Sinalizar lavagem ou manutenção"
+              title="Sinalizar: lavagem / manutenção"
+            >
+              <Wrench className="h-3.5 w-3.5" />
+            </Button>
+          ) : null}
           {onEditar ? (
             <Button
               size="sm"
               variant="ghost"
-              className="h-7 w-7 shrink-0 p-0"
+              className="h-5 w-6 shrink-0 p-0"
               onClick={onEditar}
               aria-label="Editar"
             >
@@ -462,7 +586,11 @@ export function ListaCadencia({
             const dest = destinosVeiculo(v, ordens[v.id] ?? []) || "—";
             const capOC =
               textoCapacidadeOrdens(ordens[v.id] ?? [], pesos, regra) ||
-              (v.capacidade != null ? `${num(v.capacidade)} t` : "—");
+              (v.movimento === "DESCARREGAR" && v.quantidadeDescarga != null
+                ? `${num(v.quantidadeDescarga)} t`
+                : v.capacidade != null
+                  ? `${num(v.capacidade)} t`
+                  : "—");
             return (
               <tr
                 key={v.id}
@@ -525,13 +653,14 @@ export function ListaCadencia({
 /** Linha do tempo: horário de cada etapa (e o tempo em cada uma). */
 export function HorariosVeiculo({ v, ordens }: { v: VeiculoCadencia; ordens: Ordem[] }) {
   const lista = horariosVeiculo(v).filter(
-    ([s]) => !(s === "AGUARDANDO_PEDIDO" && v.movimento === "DESCARREGAR"),
+    ([s]) =>
+      !((s === "AGUARDANDO_PEDIDO" || s === "AGUARDANDO_LAUDO") && v.movimento === "DESCARREGAR"),
   );
   const primeiraOrdem = [...ordens].sort(
     (a, b) => Date.parse(a.criadoEm) - Date.parse(b.criadoEm),
   )[0];
   return (
-    <ol className="grid gap-2 sm:grid-cols-5">
+    <ol className="grid gap-2 sm:grid-cols-3 lg:grid-cols-6">
       {lista.map(([s, em], i) => {
         const prox = lista.slice(i + 1).find(([, x]) => x)?.[1];
         const fim = prox ?? (em && v.status === s ? new Date().toISOString() : null);

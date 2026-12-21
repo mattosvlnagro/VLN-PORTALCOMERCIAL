@@ -20,6 +20,7 @@ import {
   ClipboardCheck,
   ClipboardList,
   Contact,
+  IdCard,
   FileBarChart2,
   FileText,
   KeyRound,
@@ -164,6 +165,16 @@ function AuthenticatedShell() {
           : []),
       ]
     : [];
+  if (pode("wk_cadencia")) {
+    const log = grupos.find((g) => g.titulo === "Logística");
+    const item: ItemMenu = {
+      to: "/motoristas",
+      label: "Motoristas",
+      titulo: "Cadastro de motoristas",
+      icone: IdCard,
+    };
+    if (log) log.itens.splice(1, 0, item);
+  }
   if (admin.length) grupos.push({ titulo: "Administração", itens: admin });
 
   const atual = grupos.flatMap((g) => g.itens).find((i) => caminho.startsWith(i.to));

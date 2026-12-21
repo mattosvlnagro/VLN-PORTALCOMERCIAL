@@ -10,13 +10,15 @@ import type { SupabaseClient } from "@supabase/supabase-js";
 import type { Ordem } from "./ordens.functions";
 import type { RegraPallet } from "./paletizacao";
 import { PLACA_OK, formatarPlaca } from "./cadencia-ui";
+import { cpfValido, nomeCompleto, soDigitos } from "./motorista";
 
-/** CHECKIN (chegou) → PATIO (tem ordem) → EMBARQUE (carregando) → AGUARDANDO_PEDIDO → FINALIZADO */
+/** CHECKIN (chegou) → PATIO (tem ordem) → EMBARQUE (carregando) → AGUARDANDO_PEDIDO → AGUARDANDO_LAUDO (só carga) → FINALIZADO */
 export const STATUS_CADENCIA = [
   "CHECKIN",
   "PATIO",
   "EMBARQUE",
   "AGUARDANDO_PEDIDO",
+  "AGUARDANDO_LAUDO",
   "FINALIZADO",
   "CANCELADO",
 ] as const;
@@ -30,8 +32,12 @@ export interface VeiculoCadencia {
   placaCarreta: string;
   placaCentral: string;
   motorista: string;
+  /** motorista cadastrado (vazio nos registros antigos, que têm só o nome digitado) */
+  motoristaId: string;
   transportadora: string;
   capacidade: number | null;
+  /** descarga: quantidade recebida, informada à mão (toneladas) */
+  quantidadeDescarga: number | null;
   empresa: string;
   movimento: Movimento;
   produto: string;
@@ -44,6 +50,7 @@ export interface VeiculoCadencia {
   patioEm: string | null;
   embarqueEm: string | null;
   aguardandoPedidoEm: string | null;
+  aguardandoLaudoEm: string | null;
   saida: string | null;
   canceladoEm: string | null;
   /** pesos da balança (t): 1ª pesagem, 2ª pesagem e líquido */
@@ -51,6 +58,9 @@ export interface VeiculoCadencia {
   pesoSaida: number | null;
   pesoLiquido: number | null;
   observacao: string;
+  /** sinalização no card: lavagem ou manutenção (sem mudar o status) */
+  sinalizacao: "" | "LAVAGEM" | "MANUTENCAO";
+  sinalizacaoObs: string;
   atualizadoPor: string;
   atualizadoEm: string;
 }
@@ -87,8 +97,10 @@ const paraVeiculo = (r: Linha): VeiculoCadencia => ({
   placaCarreta: String(r["placa_carreta"] ?? ""),
   placaCentral: String(r["placa_central"] ?? ""),
   motorista: String(r["motorista"] ?? ""),
+  motoristaId: String(r["motorista_id"] ?? ""),
   transportadora: String(r["transportadora"] ?? ""),
   capacidade: r["capacidade"] == null ? null : Number(r["capacidade"]),
+  quantidadeDescarga: r["quantidade_descarga"] == null ? null : Number(r["quantidade_descarga"]),
   empresa: String(r["empresa"] ?? ""),
   movimento: r["movimento"] === "DESCARREGAR" ? "DESCARREGAR" : "CARREGAR",
   produto: String(r["produto"] ?? ""),
@@ -103,12 +115,16 @@ const paraVeiculo = (r: Linha): VeiculoCadencia => ({
   patioEm: ts(r["patio_em"]),
   embarqueEm: ts(r["embarque_em"]),
   aguardandoPedidoEm: ts(r["aguardando_pedido_em"]),
+  aguardandoLaudoEm: ts(r["aguardando_laudo_em"]),
   saida: ts(r["saida"]),
   canceladoEm: ts(r["cancelado_em"]),
   pesoEntrada: r["peso_entrada"] == null ? null : Number(r["peso_entrada"]),
   pesoSaida: r["peso_saida"] == null ? null : Number(r["peso_saida"]),
   pesoLiquido: r["peso_liquido"] == null ? null : Number(r["peso_liquido"]),
   observacao: String(r["observacao"] ?? ""),
+  sinalizacao:
+    r["sinalizacao"] === "LAVAGEM" || r["sinalizacao"] === "MANUTENCAO" ? r["sinalizacao"] : "",
+  sinalizacaoObs: String(r["sinalizacao_obs"] ?? ""),
   atualizadoPor: String(r["atualizado_por_email"] ?? r["criado_por_email"] ?? ""),
   atualizadoEm: String(r["updated_at"] ?? ""),
 });
@@ -223,8 +239,10 @@ export type DadosVeiculo = Pick<
   | "placaCarreta"
   | "placaCentral"
   | "motorista"
+  | "motoristaId"
   | "transportadora"
   | "capacidade"
+  | "quantidadeDescarga"
   | "empresa"
   | "movimento"
   | "produto"
@@ -259,16 +277,32 @@ export const salvarVeiculoCadencia = createServerFn({ method: "POST" })
       ? (i.status as StatusCadencia)
       : "CHECKIN";
     const id = i?.id && UUID.test(String(i.id)) ? String(i.id) : null;
+    const motoristaId =
+      i?.motoristaId && UUID.test(String(i.motoristaId)) ? String(i.motoristaId) : "";
+    const movimento = (i?.movimento === "DESCARREGAR" ? "DESCARREGAR" : "CARREGAR") as Movimento;
+    // carga: motorista cadastrado é obrigatório no check-in novo (descarga não precisa de cadastro)
+    if (movimento === "CARREGAR" && !id && !motoristaId)
+      throw new Error("Selecione um motorista cadastrado (ou cadastre um novo) para o check-in.");
+    if (movimento === "DESCARREGAR" && !txt(i?.produto, 60))
+      throw new Error("Informe o produto da descarga.");
+    const qd =
+      i?.quantidadeDescarga == null || String(i.quantidadeDescarga) === ""
+        ? null
+        : Number(i.quantidadeDescarga);
+    if (movimento === "DESCARREGAR" && !(qd != null && qd > 0 && qd < 1000))
+      throw new Error("Informe a quantidade da descarga (em toneladas, maior que zero).");
     return {
       id,
+      motoristaId,
       placa,
       placaCarreta,
       placaCentral,
       motorista: txt(i?.motorista, 120).toUpperCase(),
       transportadora: txt(i?.transportadora, 160).toUpperCase(),
       capacidade: cap,
+      quantidadeDescarga: movimento === "DESCARREGAR" ? qd : null,
       empresa: txt(i?.empresa, 20).toUpperCase() || "VNA",
-      movimento: (i?.movimento === "DESCARREGAR" ? "DESCARREGAR" : "CARREGAR") as Movimento,
+      movimento,
       produto: txt(i?.produto, 60).toUpperCase(),
       destino: txt(i?.destino, 160).toUpperCase(),
       operacao: txt(i?.operacao, 40).toUpperCase(),
@@ -281,13 +315,44 @@ export const salvarVeiculoCadencia = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { sbDoUsuario } = await import("./supabase-usuario.server");
     const { sb, email } = await sbDoUsuario();
+    // motorista escolhido: grava o nome do cadastro (e o vínculo)
+    let motoristaNome = data.motorista;
+    if (data.motoristaId) {
+      const { data: m, error: em } = await sb
+        .from("cadencia_motoristas")
+        .select("nome, ativo")
+        .eq("id", data.motoristaId)
+        .maybeSingle();
+      if (em) erroSb(em);
+      if (!m) throw new Error("Motorista não encontrado no cadastro.");
+      if (m.ativo === false) {
+        // bloqueado: só segue permitido em veículo que já era dele (edição de um registro antigo)
+        let mesmo = false;
+        if (data.id) {
+          const { data: atual } = await sb
+            .from("cadencia_veiculos")
+            .select("motorista_id")
+            .eq("id", data.id)
+            .maybeSingle();
+          mesmo = String(atual?.motorista_id ?? "") === data.motoristaId;
+        }
+        if (!mesmo) throw new Error("Este motorista está bloqueado no cadastro.");
+      }
+      motoristaNome = String(m.nome).toUpperCase();
+    }
     const linha = {
+      ...(data.motoristaId
+        ? { motorista_id: data.motoristaId }
+        : data.movimento === "DESCARREGAR"
+          ? { motorista_id: null }
+          : {}),
       placa: data.placa,
       placa_carreta: data.placaCarreta || null,
       placa_central: data.placaCentral || null,
-      motorista: data.motorista || null,
+      motorista: motoristaNome || null,
       transportadora: data.transportadora || null,
       capacidade: data.capacidade,
+      quantidade_descarga: data.quantidadeDescarga,
       empresa: data.empresa,
       movimento: data.movimento,
       produto: data.produto || null,
@@ -352,6 +417,40 @@ export const mudarStatusCadencia = createServerFn({ method: "POST" })
     if (error) erroSb(error);
     if (!r?.length) throw new Error("Veículo não encontrado ou sem permissão para alterar.");
     if (data.status === "FINALIZADO") await finalizarOrdensDoVeiculo(sb, data.id);
+    return { ok: true };
+  });
+
+/** Sinaliza o veículo no card (lavagem / manutenção com descrição) ou limpa a sinalização. */
+export const sinalizarVeiculoCadencia = createServerFn({ method: "POST" })
+  .inputValidator((i: { id: string; sinalizacao: "" | "LAVAGEM" | "MANUTENCAO"; obs?: string }) => {
+    const id = String(i?.id ?? "");
+    if (!UUID.test(id)) throw new Error("Veículo inválido.");
+    const sinalizacao =
+      i?.sinalizacao === "LAVAGEM" || i?.sinalizacao === "MANUTENCAO" ? i.sinalizacao : "";
+    const obs = txt(i?.obs, 300);
+    if (sinalizacao === "MANUTENCAO" && obs.length < 3) throw new Error("Descreva a manutenção.");
+    return { id, sinalizacao, obs: sinalizacao === "MANUTENCAO" ? obs : "" };
+  })
+  .handler(async ({ data }) => {
+    const { sbDoUsuario } = await import("./supabase-usuario.server");
+    const { sb, email } = await sbDoUsuario();
+    const { data: r, error } = await sb
+      .from("cadencia_veiculos")
+      .update({
+        sinalizacao: data.sinalizacao || null,
+        sinalizacao_obs: data.obs || null,
+        atualizado_por_email: email || null,
+      })
+      .eq("id", data.id)
+      .select("id");
+    if (error) {
+      if (/sinalizacao/i.test(error.message ?? ""))
+        throw new Error(
+          "Falta criar as colunas de sinalização no Supabase (rode o SQL da migração).",
+        );
+      erroSb(error);
+    }
+    if (!r?.length) throw new Error("Veículo não encontrado ou sem permissão para alterar.");
     return { ok: true };
   });
 
@@ -634,4 +733,77 @@ export const importarPlanilhaCadencia = createServerFn({ method: "POST" })
       if (error) erroSb(error);
     }
     return { incluidas: inc?.length ?? 0, ignoradas: data.linhas.length - (inc?.length ?? 0) };
+  });
+
+/* ------------------------------- motoristas ------------------------------- */
+
+export interface Motorista {
+  id: string;
+  nome: string;
+  cpf: string;
+  cnh: string;
+  ativo: boolean;
+}
+
+const paraMotorista = (r: Linha): Motorista => ({
+  id: String(r["id"]),
+  nome: String(r["nome"] ?? ""),
+  cpf: String(r["cpf"] ?? ""),
+  cnh: String(r["cnh"] ?? ""),
+  ativo: r["ativo"] !== false,
+});
+
+/** Motoristas cadastrados (ativos e inativos). */
+export const listarMotoristasCadencia = createServerFn({ method: "POST" }).handler(async () => {
+  const { sbDoUsuario } = await import("./supabase-usuario.server");
+  const { sb } = await sbDoUsuario();
+  const linhas = await paginado<Linha>(
+    (de, ate) => sb.from("cadencia_motoristas").select("*").order("nome").range(de, ate),
+    5000,
+  );
+  return { motoristas: linhas.map(paraMotorista) };
+});
+
+/** Cadastra (sem id) ou altera (com id) um motorista: nome completo, CPF e nº da CNH. */
+export const salvarMotoristaCadencia = createServerFn({ method: "POST" })
+  .inputValidator(
+    (i: { id?: string | null; nome: string; cpf: string; cnh: string; ativo?: boolean }) => {
+      const nome = txt(i?.nome, 120).replace(/\s+/g, " ").toUpperCase();
+      if (!nomeCompleto(nome)) throw new Error("Informe o nome completo do motorista.");
+      const cpf = soDigitos(i?.cpf);
+      if (!cpfValido(cpf)) throw new Error("CPF inválido.");
+      const cnh = soDigitos(i?.cnh);
+      if (cnh.length < 9 || cnh.length > 12)
+        throw new Error("Número da carteira de habilitação (CNH) inválido.");
+      const id = i?.id && UUID.test(String(i.id)) ? String(i.id) : null;
+      return { id, nome, cpf, cnh, ativo: i?.ativo !== false };
+    },
+  )
+  .handler(async ({ data }) => {
+    const { sbDoUsuario } = await import("./supabase-usuario.server");
+    const { sb, email } = await sbDoUsuario();
+    const linha = {
+      nome: data.nome,
+      cpf: data.cpf,
+      cnh: data.cnh,
+      ativo: data.ativo,
+      atualizado_por_email: email || null,
+    };
+    const r = data.id
+      ? await sb.from("cadencia_motoristas").update(linha).eq("id", data.id).select("*").single()
+      : await sb
+          .from("cadencia_motoristas")
+          .insert({ ...linha, criado_por_email: email || null })
+          .select("*")
+          .single();
+    if (r.error) {
+      if (/duplicate key|cadencia_motoristas_cpf/i.test(r.error.message ?? ""))
+        throw new Error("Já existe um motorista cadastrado com este CPF.");
+      if (/relation .* does not exist|Could not find the table/i.test(r.error.message ?? ""))
+        throw new Error(
+          "A tabela de motoristas ainda não existe no Supabase (rode a migração 20261221120000_cadencia_laudo_motoristas.sql).",
+        );
+      erroSb(r.error);
+    }
+    return { motorista: paraMotorista((r.data ?? {}) as Linha) };
   });

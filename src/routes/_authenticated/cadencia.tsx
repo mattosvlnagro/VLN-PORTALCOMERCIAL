@@ -21,6 +21,7 @@ import {
   QuadroCadencia,
 } from "@/components/cadencia-quadro";
 import { useEstadoSalvo } from "@/lib/estado-salvo";
+import { cpfValido, formatarCpf, nomeCompleto, soDigitos } from "@/lib/motorista";
 import transportadorasWk from "@/lib/transportadoras-wk.json";
 import {
   excluirVeiculoCadencia,
@@ -28,9 +29,13 @@ import {
   importarPlanilhaCadencia,
   linkPublicoCadencia,
   listarCadencia,
+  listarMotoristasCadencia,
+  salvarMotoristaCadencia,
+  type Motorista,
   mudarStatusCadencia,
   novoLinkPublicoCadencia,
   salvarVeiculoCadencia,
+  sinalizarVeiculoCadencia,
   type DadosVeiculo,
   type Movimento,
   type StatusCadencia,
@@ -135,6 +140,7 @@ function Pagina() {
   const [busca, setBusca] = useState("");
   const [movimento, setMovimento] = useEstadoSalvo<"" | Movimento>("movimento", "");
   const [editando, setEditando] = useState<VeiculoCadencia | "novo" | null>(null);
+  const [sinalizando, setSinalizando] = useState<VeiculoCadencia | null>(null);
   const [aberto, setAberto] = useState<string | null>(null);
   const [verLink, setVerLink] = useState(false);
   const [verImportar, setVerImportar] = useState(false);
@@ -282,6 +288,13 @@ function Pagina() {
             }
           />
           <Kpi
+            label="Aguardando laudo"
+            value={k ?? contar((v) => v.status === "AGUARDANDO_LAUDO")}
+            hint={
+              maiorEspera((v) => v.status === "AGUARDANDO_LAUDO") || "Carregados aguardando laudo"
+            }
+          />
+          <Kpi
             label="Finalizados hoje"
             value={k ?? finalizadosHoje}
             hint={`${ativos.length} veículo(s) no fluxo agora`}
@@ -328,6 +341,7 @@ function Pagina() {
             regra={regra}
             onAbrir={(v) => setAberto(v.id)}
             onEditar={(v) => setEditando(v)}
+            onSinalizar={(v) => setSinalizando(v)}
             onMudar={(v, s) => void mudar(v, s)}
             onImprimir={imprimir}
           />
@@ -349,6 +363,16 @@ function Pagina() {
             onFechar={() => setEditando(null)}
             onSalvo={() => {
               setEditando(null);
+              void qc.invalidateQueries({ queryKey: ["cadencia"] });
+            }}
+          />
+        ) : null}
+        {sinalizando ? (
+          <SinalizarVeiculo
+            veiculo={sinalizando}
+            onFechar={() => setSinalizando(null)}
+            onSalvo={() => {
+              setSinalizando(null);
               void qc.invalidateQueries({ queryKey: ["cadencia"] });
             }}
           />
@@ -548,7 +572,14 @@ function DetalheVeiculo({
         </DialogHeader>
         <div className="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-3">
           <Campo r="Motorista" v={v.motorista} />
-          <Campo r="Capacidade" v={v.capacidade == null ? "" : `${num(v.capacidade)} t`} />
+          {v.movimento === "DESCARREGAR" ? (
+            <Campo
+              r="Quantidade descarregada"
+              v={v.quantidadeDescarga == null ? "" : `${num(v.quantidadeDescarga)} t`}
+            />
+          ) : (
+            <Campo r="Capacidade" v={v.capacidade == null ? "" : `${num(v.capacidade)} t`} />
+          )}
           <Campo r="Empresa" v={v.empresa} />
           {v.pesoEntrada != null || v.pesoSaida != null || v.pesoLiquido != null ? (
             <Campo
@@ -901,8 +932,10 @@ function FormVeiculo({
           placaCarreta: veiculo.placaCarreta,
           placaCentral: veiculo.placaCentral,
           motorista: veiculo.motorista,
+          motoristaId: veiculo.motoristaId,
           transportadora: veiculo.transportadora,
           capacidade: veiculo.capacidade,
+          quantidadeDescarga: veiculo.quantidadeDescarga,
           empresa: veiculo.empresa,
           movimento: veiculo.movimento,
           produto: veiculo.produto,
@@ -919,8 +952,10 @@ function FormVeiculo({
           placaCarreta: "",
           placaCentral: "",
           motorista: "",
+          motoristaId: "",
           transportadora: "",
           capacidade: null,
+          quantidadeDescarga: null,
           empresa: "VNA",
           movimento: "CARREGAR",
           produto: "",
@@ -933,8 +968,18 @@ function FormVeiculo({
         },
   );
   const [cap, setCap] = useState(veiculo?.capacidade == null ? "" : String(veiculo.capacidade));
+  const [qtdDesc, setQtdDesc] = useState(
+    veiculo?.quantidadeDescarga == null ? "" : String(veiculo.quantidadeDescarga).replace(".", ","),
+  );
   const [erro, setErro] = useState("");
   const [salvando, setSalvando] = useState(false);
+  const qc = useQueryClient();
+  const motQ = useQuery({
+    queryKey: ["cadencia-motoristas"],
+    queryFn: () => listarMotoristasCadencia(),
+    staleTime: 60_000,
+  });
+  const motoristas = motQ.data?.motoristas ?? [];
   const set = <K extends keyof DadosVeiculo>(k: K, v: DadosVeiculo[K]) =>
     setF((x) => ({ ...x, [k]: v }));
 
@@ -951,11 +996,15 @@ function FormVeiculo({
       .filter((v) => v.placa === p)
       .sort((a, b) => Date.parse(b.checkin) - Date.parse(a.checkin))[0];
     if (!ant) return;
+    const cad =
+      (ant.motoristaId && motoristas.find((m) => m.id === ant.motoristaId && m.ativo)) ||
+      motoristas.find((m) => m.ativo && m.nome.toUpperCase() === ant.motorista.toUpperCase());
     setF((x) => ({
       ...x,
+      motorista: x.motoristaId ? x.motorista : cad ? cad.nome : x.motorista,
+      motoristaId: x.motoristaId || (cad ? cad.id : ""),
       placaCarreta: x.placaCarreta || ant.placaCarreta,
       placaCentral: x.placaCentral || ant.placaCentral,
-      motorista: x.motorista || ant.motorista,
       transportadora: x.transportadora || ant.transportadora,
     }));
     if (!cap && ant.capacidade != null) setCap(String(ant.capacidade));
@@ -970,12 +1019,21 @@ function FormVeiculo({
     ] as const)
       if ((pl || nome === "do cavalo") && !PLACA_OK.test(pl))
         return setErro(`Placa ${nome} incompleta: use o formato AAA-0000 (ou AAA-0A00).`);
+    const trocouMotorista = !veiculo || f.motorista.trim() !== veiculo.motorista.trim();
+    if (f.movimento === "CARREGAR" && trocouMotorista && !f.motoristaId)
+      return setErro("Selecione um motorista cadastrado (ou cadastre um novo).");
+    if (f.movimento === "DESCARREGAR" && !f.produto.trim())
+      return setErro("Informe o produto da descarga.");
+    const qd = Number(qtdDesc.replace(/\./g, "").replace(",", "."));
+    if (f.movimento === "DESCARREGAR" && !(qd > 0))
+      return setErro("Informe a quantidade da descarga (em toneladas).");
     setSalvando(true);
     try {
       await salvarVeiculoCadencia({
         data: {
           ...f,
           capacidade: cap.trim() ? Number(cap.replace(",", ".")) : null,
+          quantidadeDescarga: f.movimento === "DESCARREGAR" ? qd : null,
           checkin: new Date(f.checkin).toISOString(),
         },
       });
@@ -1030,14 +1088,32 @@ function FormVeiculo({
               />
             </Rotulo>
           </div>
-          <Rotulo t="Motorista">
-            <Input
-              value={f.motorista}
-              onChange={(e) => set("motorista", e.target.value.toUpperCase())}
-              list="cad-motoristas"
-              className="uppercase"
-            />
-          </Rotulo>
+          {f.movimento === "DESCARREGAR" ? (
+            <Rotulo t="Motorista (descarga não exige cadastro)">
+              <Input
+                value={f.motorista}
+                onChange={(e) =>
+                  setF((x) => ({ ...x, motorista: e.target.value.toUpperCase(), motoristaId: "" }))
+                }
+                className="uppercase"
+              />
+            </Rotulo>
+          ) : (
+            <Rotulo t="Motorista cadastrado *">
+              <CampoMotorista
+                motoristas={motoristas}
+                valorId={f.motoristaId}
+                texto={f.motorista}
+                legado={!!veiculo && !f.motoristaId}
+                onEscolher={(m) => setF((x) => ({ ...x, motorista: m.nome, motoristaId: m.id }))}
+                onLimpar={() => setF((x) => ({ ...x, motorista: "", motoristaId: "" }))}
+                onNovo={(m) => {
+                  void qc.invalidateQueries({ queryKey: ["cadencia-motoristas"] });
+                  setF((x) => ({ ...x, motorista: m.nome, motoristaId: m.id }));
+                }}
+              />
+            </Rotulo>
+          )}
           <Rotulo t="Transportadora">
             <Input
               value={f.transportadora}
@@ -1054,6 +1130,8 @@ function FormVeiculo({
                 setF((x) => ({
                   ...x,
                   movimento: m,
+                  // carga exige motorista cadastrado: o nome digitado na descarga não vale
+                  motorista: m === "CARREGAR" && !x.motoristaId ? "" : x.motorista,
                   operacao:
                     !veiculo && (x.operacao === "VENDA" || x.operacao === "COMPRA")
                       ? m === "CARREGAR"
@@ -1091,6 +1169,27 @@ function FormVeiculo({
               ))}
             </select>
           </Rotulo>
+          {f.movimento === "DESCARREGAR" ? (
+            <>
+              <Rotulo t="Produto da descarga *">
+                <Input
+                  value={f.produto}
+                  onChange={(e) => set("produto", e.target.value.toUpperCase())}
+                  list="cad-produtos"
+                  placeholder="Ex.: RBD, AGL, PKO…"
+                  className="uppercase"
+                />
+              </Rotulo>
+              <Rotulo t="Quantidade descarregada (t) *">
+                <Input
+                  value={qtdDesc}
+                  onChange={(e) => setQtdDesc(e.target.value.replace(/[^0-9.,]/g, ""))}
+                  inputMode="decimal"
+                  placeholder="Ex.: 28,500"
+                />
+              </Rotulo>
+            </>
+          ) : null}
           <Rotulo t="Check-in (chegada) *">
             <Input
               type="datetime-local"
@@ -1112,8 +1211,8 @@ function FormVeiculo({
             </select>
           </Rotulo>
         </div>
-        <datalist id="cad-motoristas">
-          {unicos("motorista").map((x) => (
+        <datalist id="cad-produtos">
+          {[...new Set([...unicos("produto"), "RBD", "AGL", "PKO", "CPO"])].map((x) => (
             <option key={x} value={x} />
           ))}
         </datalist>
@@ -1274,6 +1373,274 @@ function ImportarPlanilha({
             {importando
               ? `Importando… ${progresso}`
               : `Importar ${leitura ? leitura.linhas.length.toLocaleString("pt-BR") : ""} linhas`}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Escolha do motorista entre os cadastrados + cadastro rápido (nome completo, CPF e CNH). */
+function CampoMotorista({
+  motoristas,
+  valorId,
+  texto,
+  legado,
+  onEscolher,
+  onLimpar,
+  onNovo,
+}: {
+  motoristas: Motorista[];
+  valorId: string;
+  texto: string;
+  legado: boolean;
+  onEscolher: (m: Motorista) => void;
+  onLimpar: () => void;
+  onNovo: (m: Motorista) => void;
+}) {
+  const [busca, setBusca] = useState("");
+  const [aberto, setAberto] = useState(false);
+  const [cadastrando, setCadastrando] = useState(false);
+  const escolhido = motoristas.find((m) => m.id === valorId);
+  const q = busca.trim().toUpperCase();
+  const qd = soDigitos(busca);
+  const achados = motoristas
+    .filter((m) => m.ativo || m.id === valorId)
+    .filter((m) => !q || m.nome.toUpperCase().includes(q) || (qd && m.cpf.includes(qd)))
+    .slice(0, 8);
+
+  if (valorId || (legado && texto)) {
+    return (
+      <div className="flex items-center gap-2">
+        <div className="min-h-9 flex-1 rounded-md border px-3 py-2 text-sm">
+          <div className="font-medium uppercase">{escolhido?.nome ?? texto}</div>
+          {escolhido ? (
+            <div className="text-xs text-muted-foreground">
+              CPF {formatarCpf(escolhido.cpf)} · CNH {escolhido.cnh}
+            </div>
+          ) : legado ? (
+            <div className="text-xs text-muted-foreground">Registro antigo (sem cadastro)</div>
+          ) : null}
+        </div>
+        <Button type="button" variant="outline" size="sm" onClick={onLimpar}>
+          Trocar
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <div className="relative">
+      <Input
+        value={busca}
+        onChange={(e) => {
+          setBusca(e.target.value);
+          setAberto(true);
+        }}
+        onFocus={() => setAberto(true)}
+        placeholder="Buscar por nome ou CPF…"
+      />
+      {aberto ? (
+        <div className="absolute z-20 mt-1 max-h-60 w-full overflow-auto rounded-md border bg-background shadow-md">
+          {achados.map((m) => (
+            <button
+              type="button"
+              key={m.id}
+              className="block w-full px-3 py-1.5 text-left text-sm hover:bg-muted"
+              onClick={() => {
+                onEscolher(m);
+                setBusca("");
+                setAberto(false);
+              }}
+            >
+              <span className="font-medium uppercase">{m.nome}</span>
+              <span className="ml-2 text-xs text-muted-foreground">{formatarCpf(m.cpf)}</span>
+            </button>
+          ))}
+          {achados.length === 0 ? (
+            <div className="px-3 py-2 text-xs text-muted-foreground">
+              Nenhum motorista encontrado.
+            </div>
+          ) : null}
+          <button
+            type="button"
+            className="flex w-full items-center gap-1 border-t px-3 py-2 text-left text-sm font-medium text-primary hover:bg-muted"
+            onClick={() => {
+              setCadastrando(true);
+              setAberto(false);
+            }}
+          >
+            <Plus className="h-3.5 w-3.5" /> Cadastrar novo motorista
+          </button>
+        </div>
+      ) : null}
+      {cadastrando ? (
+        <NovoMotorista
+          nomeInicial={q && !qd ? q : ""}
+          onFechar={() => setCadastrando(false)}
+          onSalvo={(m) => {
+            setCadastrando(false);
+            onNovo(m);
+          }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
+function NovoMotorista({
+  nomeInicial,
+  onFechar,
+  onSalvo,
+}: {
+  nomeInicial: string;
+  onFechar: () => void;
+  onSalvo: (m: Motorista) => void;
+}) {
+  const [nome, setNome] = useState(nomeInicial);
+  const [cpf, setCpf] = useState("");
+  const [cnh, setCnh] = useState("");
+  const [erro, setErro] = useState("");
+  const [salvando, setSalvando] = useState(false);
+
+  async function salvar() {
+    setErro("");
+    if (!nomeCompleto(nome.trim())) return setErro("Informe o nome completo (nome e sobrenome).");
+    if (!cpfValido(soDigitos(cpf))) return setErro("CPF inválido.");
+    const c = soDigitos(cnh);
+    if (c.length < 9 || c.length > 12) return setErro("Número da CNH inválido (9 a 12 dígitos).");
+    setSalvando(true);
+    try {
+      const r = await salvarMotoristaCadencia({ data: { nome, cpf, cnh } });
+      onSalvo(r.motorista);
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <Dialog open onOpenChange={(o) => (!o && !salvando ? onFechar() : null)}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Cadastrar motorista</DialogTitle>
+          <DialogDescription>
+            Nome completo, CPF e número da carteira de habilitação (CNH).
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-3">
+          <Rotulo t="Nome completo *">
+            <Input
+              value={nome}
+              onChange={(e) => setNome(e.target.value.toUpperCase())}
+              className="uppercase"
+              autoFocus
+            />
+          </Rotulo>
+          <Rotulo t="CPF *">
+            <Input
+              value={cpf}
+              onChange={(e) => setCpf(formatarCpf(e.target.value))}
+              inputMode="numeric"
+              placeholder="000.000.000-00"
+              maxLength={14}
+            />
+          </Rotulo>
+          <Rotulo t="Nº da CNH *">
+            <Input
+              value={cnh}
+              onChange={(e) => setCnh(soDigitos(e.target.value).slice(0, 12))}
+              inputMode="numeric"
+              maxLength={12}
+            />
+          </Rotulo>
+        </div>
+        {erro ? <p className="text-sm text-[#B3261E]">{erro}</p> : null}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onFechar} disabled={salvando}>
+            Cancelar
+          </Button>
+          <Button onClick={salvar} disabled={salvando}>
+            {salvando ? "Salvando…" : "Cadastrar"}
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Sinaliza o veículo no card: lavagem ou manutenção (com descrição), sem mudar o status. */
+function SinalizarVeiculo({
+  veiculo,
+  onFechar,
+  onSalvo,
+}: {
+  veiculo: VeiculoCadencia;
+  onFechar: () => void;
+  onSalvo: () => void;
+}) {
+  const [tipo, setTipo] = useState<"" | "LAVAGEM" | "MANUTENCAO">(veiculo.sinalizacao);
+  const [obs, setObs] = useState(veiculo.sinalizacaoObs);
+  const [erro, setErro] = useState("");
+  const [salvando, setSalvando] = useState(false);
+
+  async function salvar() {
+    setErro("");
+    if (tipo === "MANUTENCAO" && obs.trim().length < 3) return setErro("Descreva a manutenção.");
+    setSalvando(true);
+    try {
+      await sinalizarVeiculoCadencia({ data: { id: veiculo.id, sinalizacao: tipo, obs } });
+      onSalvo();
+    } catch (e) {
+      setErro(e instanceof Error ? e.message : String(e));
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  const opcoes: { v: "" | "LAVAGEM" | "MANUTENCAO"; t: string }[] = [
+    { v: "", t: "Sem sinalização" },
+    { v: "LAVAGEM", t: "Caminhão na lavagem" },
+    { v: "MANUTENCAO", t: "Em manutenção" },
+  ];
+  return (
+    <Dialog open onOpenChange={(o) => (!o && !salvando ? onFechar() : null)}>
+      <DialogContent className="max-w-md">
+        <DialogHeader>
+          <DialogTitle>Sinalizar {veiculo.placa}</DialogTitle>
+          <DialogDescription>
+            Aparece como um aviso no card do veículo; o status não muda.
+          </DialogDescription>
+        </DialogHeader>
+        <div className="grid gap-2">
+          {opcoes.map((o) => (
+            <label key={o.v || "nenhuma"} className="flex items-center gap-2 text-sm">
+              <input
+                type="radio"
+                name="sinal"
+                checked={tipo === o.v}
+                onChange={() => setTipo(o.v)}
+              />
+              {o.t}
+            </label>
+          ))}
+          {tipo === "MANUTENCAO" ? (
+            <Input
+              value={obs}
+              onChange={(e) => setObs(e.target.value)}
+              placeholder="Descrição da manutenção (ex.: troca de pneu)"
+              maxLength={300}
+              autoFocus
+            />
+          ) : null}
+        </div>
+        {erro ? <p className="text-sm text-[#B3261E]">{erro}</p> : null}
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" onClick={onFechar} disabled={salvando}>
+            Cancelar
+          </Button>
+          <Button onClick={salvar} disabled={salvando}>
+            {salvando ? "Salvando…" : "Salvar"}
           </Button>
         </div>
       </DialogContent>

@@ -99,7 +99,8 @@ function Pagina() {
             <span className="hidden text-white/85 sm:inline">
               Pátio {conta((v) => v.status === "PATIO")} · Embarque{" "}
               {conta((v) => v.status === "EMBARQUE")} · Aguard. pedido{" "}
-              {conta((v) => v.status === "AGUARDANDO_PEDIDO")}
+              {conta((v) => v.status === "AGUARDANDO_PEDIDO")} · Laudo{" "}
+              {conta((v) => v.status === "AGUARDANDO_LAUDO")}
             </span>
           ) : null}
           <Button
