@@ -162,6 +162,15 @@ function faturadaDe(inner: string): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+/** Total liberado de um item (soma das linhas de liberação). */
+const liberadoDe = (inner: string): number =>
+  liberacoesDe(inner).reduce((t, x) => t + (numeroWk(valorDe(interno(x), "Quantidade")) || 0), 0);
+
+const liberadoPorItem = (corpo: string): number[] =>
+  itensDe(corpo).itens.map((it) => liberadoDe(interno(corpo.slice(it.ini, it.fim))));
+
+const arred = (n: number) => Math.round(n * 10000) / 10000;
+
 /** Aplica a ação ao corpo do pedido; devolve o novo corpo e as linhas de resumo. */
 function aplica(
   corpo: string,
@@ -220,26 +229,55 @@ function aplica(
         inner.slice(cm(inner, "UnidadeMedida")?.ini ?? 0, cm(inner, "UnidadeMedida")?.fim ?? 0),
       ),
     );
-    if (!gordura)
-      throw new Error(`Item ${acao.item + 1}: só gordura tem lote para liberar (granel não).`);
-    const lote = acao.lote.trim();
+    const lote = gordura ? acao.lote.trim() : "";
     const local = acao.local.trim();
-    if (!lote) throw new Error("Escolha o lote.");
+    if (gordura && !lote) throw new Error("Escolha o lote.");
+    if (!gordura && !/^[0-9A-Za-z._-]+$/.test(local))
+      throw new Error("Informe o local de estocagem (tanque).");
+    // vírgula ou ponto como o WK usa na quantidade do próprio item (ex.: 80,0000)
+    const estilo = valorDe(inner, "Quantidade");
     const add = numeroWk(acao.quantidade);
     if (!Number.isFinite(add) || add <= 0)
       throw new Error("Informe uma quantidade maior que zero.");
     const atuais = liberacoesDe(inner);
     const nomeLote = (x: string) => valorDe(valorDe(interno(x), "Lote"), "NumeroLote");
     const localDe = (x: string) => valorDe(interno(x), "LocalEstocagem");
-    const idx = atuais.findIndex((x) => nomeLote(x) === lote && (!local || localDe(x) === local));
+    // granel: cada liberação é uma linha nova (como o WK faz), sem mexer nas que existem
+    const idx = gordura
+      ? atuais.findIndex((x) => nomeLote(x) === lote && (!local || localDe(x) === local))
+      : -1;
     let lista: string[];
-    if (idx >= 0) {
+    if (!gordura) {
+      const pedida = numeroWk(estilo) || 0;
+      const falta = arred(pedida - liberadoDe(inner));
+      if (add > falta)
+        throw new Error(`Item ${acao.item + 1}: só falta liberar ${Math.max(0, falta)}.`);
+      const pl = atuais[0] ? prefixoDe(atuais[0]) : p;
+      const el = (nome: string, valor: string) => `<${pl}${nome}>${esc(valor)}</${pl}${nome}>`;
+      const casas = valorDe(inner, "CasasDecimaisQuantidade");
+      const zero = estilo.includes(",") ? "0,0000" : "0.0000";
+      // campos em ordem alfabética (exigência do WCF); granel não tem lote
+      const nova =
+        `<${pl}LiberacaoItemPedido>` +
+        (casas ? el("CasasDecimaisQuantidade", casas) : "") +
+        el("LocalEstocagem", local) +
+        el("PesoBruto", zero) +
+        el("PesoLiquido", zero) +
+        el("Quantidade", nesteEstilo(acao.quantidade, estilo)) +
+        el("QuantidadeVolumes", "0") +
+        el("TipoProducao", "EXTERNO") +
+        `</${pl}LiberacaoItemPedido>`;
+      lista = [...atuais, nova];
+      resumo.push(
+        `Item ${acao.item + 1}: nova liberação de granel, quantidade ${nesteEstilo(acao.quantidade, estilo)}.`,
+      );
+    } else if (idx >= 0) {
       // mesmo lote: só SOMA (nunca reduz nem troca o que já foi liberado)
       const x = atuais[idx]!;
       const ab = /^<[^>]*>/.exec(x)![0];
       let ii = interno(x);
       const atual = valorDe(ii, "Quantidade");
-      const total = (numeroWk(atual) || 0) + add;
+      const total = arred((numeroWk(atual) || 0) + add);
       ii = trocaFilho(ii, "Quantidade", nesteEstilo(String(total), atual));
       lista = atuais.map((y, j) =>
         j === idx ? `${ab}${ii}</${prefixoDe(x)}LiberacaoItemPedido>` : y,
@@ -255,7 +293,11 @@ function aplica(
         `<${pl}LiberacaoItemPedido><${pl}LocalEstocagem></${pl}LocalEstocagem><${pl}Lote><${pl}NumeroLote></${pl}NumeroLote></${pl}Lote><${pl}Quantidade></${pl}Quantidade></${pl}LiberacaoItemPedido>`;
       const ab = /^<[^>]*>/.exec(x)![0];
       let ii = interno(x);
-      ii = trocaFilho(ii, "Quantidade", nesteEstilo(acao.quantidade, valorDe(ii, "Quantidade")));
+      ii = trocaFilho(
+        ii,
+        "Quantidade",
+        nesteEstilo(acao.quantidade, valorDe(ii, "Quantidade") || estilo),
+      );
       if (cm(ii, "LocalEstocagem")) ii = trocaFilho(ii, "LocalEstocagem", local || null);
       const lt = cm(ii, "Lote");
       if (!lt) throw new Error("Este modelo de liberação não tem Lote.");
@@ -275,7 +317,9 @@ function aplica(
     const pref = prefixoDe(inner.slice(lp.ini, lp.fim));
     inner = `${inner.slice(0, lp.ini)}<${pref}Liberacoes>${lista.join("")}</${pref}Liberacoes>${inner.slice(lp.fim)}`;
     resumo.push(
-      "O que já estava liberado não é alterado. Pesos e volumes da nova linha seguem o modelo: confira no WK.",
+      gordura
+        ? "O que já estava liberado não é alterado. Pesos e volumes da nova linha seguem o modelo: confira no WK."
+        : "O que já estava liberado não é alterado.",
     );
   }
   const novoItem = `${abre}${inner}</${p}ItemPedido>`;
@@ -340,7 +384,19 @@ export async function gravarPedidoSoap(
       `<tem:pedido ${acao.attrs}>${acao.anterior}</tem:pedido>`,
       cred,
     );
-    return { simulado: false, resumo: [...resumo, "Pedido restaurado no WK."] };
+    // o WK responde "ok" mesmo quando ignora um campo: relê para confirmar
+    const depois = extraiPedido(await wkSoapPedidoBruto(codigo, cred), "BuscarPedidosResult");
+    const agora = liberadoPorItem(depois.corpo).map(arred).join(" / ");
+    const antes = liberadoPorItem(acao.anterior).map(arred).join(" / ");
+    return {
+      simulado: false,
+      resumo: [
+        ...resumo,
+        agora === antes
+          ? `Conferido no WK: liberado voltou a ${antes}.`
+          : `ATENÇÃO: o WK NÃO desfez a liberação (liberado agora ${agora}, deveria ser ${antes}). Ajuste no WK.`,
+      ],
+    };
   }
 
   const r = aplica(corpo, acao);
@@ -351,6 +407,21 @@ export async function gravarPedidoSoap(
     `<tem:pedido ${attrs}>${r.corpo}</tem:pedido>`,
     cred,
   );
+  const conferencia: string[] = [];
+  if (acao.tipo === "adicionar") {
+    try {
+      const depois = extraiPedido(await wkSoapPedidoBruto(codigo, cred), "BuscarPedidosResult");
+      const agora = arred(liberadoPorItem(depois.corpo)[acao.item] ?? 0);
+      const esperado = arred(liberadoPorItem(r.corpo)[acao.item] ?? 0);
+      conferencia.push(
+        agora === esperado
+          ? `Conferido no WK: liberado agora ${agora}.`
+          : `ATENÇÃO: o WK mostra liberado ${agora}, esperado ${esperado}. Confira no WK.`,
+      );
+    } catch {
+      conferencia.push("Não foi possível reler o pedido para conferir: confira no WK.");
+    }
+  }
   let codigoNovo: string | undefined;
   try {
     const salvo = extraiPedido(resp, "GravarPedidoResult");
@@ -360,7 +431,11 @@ export async function gravarPedidoSoap(
   }
   return {
     simulado: false,
-    resumo: [...r.resumo, codigoNovo ? `Gravado. Código no WK: ${codigoNovo}.` : "Gravado no WK."],
+    resumo: [
+      ...r.resumo,
+      codigoNovo ? `Gravado. Código no WK: ${codigoNovo}.` : "Gravado no WK.",
+      ...conferencia,
+    ],
     ...(codigoNovo ? { codigoNovo } : {}),
     ...(acao.tipo === "duplicar" ? {} : { anterior: { corpo, attrs } }),
   };

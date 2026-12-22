@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
 import { lerPedidoSoapWk, gravarPedidoSoapWk, lotesDisponiveisSoapWk } from "@/lib/wk.functions";
+import { listarHistoricoWk } from "@/lib/wk-historico.functions";
 import { ehGordura, numeroWk } from "@/lib/soap-regras";
 import { listarPedidosWk } from "@/lib/pedidos.functions";
 
@@ -216,6 +217,9 @@ function Consulta({ login }: { login: Login }) {
   const codigoAtual = pedidos[0] ? txt(pedidos[0]["Codigo"]) : "";
   const [ultimo, setUltimo] = useState<Desfazer | null>(null);
   const gr = useMutation({
+    onSettled: (_r, _e, v) => {
+      if (!v.simular) void qc.invalidateQueries({ queryKey: ["wk-historico"] });
+    },
     mutationFn: (v: { simular: boolean; acao: Acao; codigo: string }) =>
       gravarPedidoSoapWk({
         data: { ...login, codigo: v.codigo, simular: v.simular, acao: v.acao },
@@ -464,6 +468,8 @@ function PedidoCompleto({
         </div>
       </Painel>
 
+      <Historico pedido={txt(p["Codigo"])} />
+
       <Painel title="Apontamentos do fluxo" subtitle="Etapas do pedido já apontadas no WK">
         <Apontamentos p={p} />
       </Painel>
@@ -497,6 +503,50 @@ function PedidoCompleto({
         </div>
       </Painel>
     </>
+  );
+}
+
+/** Quem liberou, desfez ou alterou o pedido pela aplicação. */
+function Historico({ pedido }: { pedido: string }) {
+  const q = useQuery({
+    queryKey: ["wk-historico", pedido],
+    enabled: !!pedido,
+    retry: false,
+    queryFn: () => listarHistoricoWk({ data: { pedido } }),
+  });
+  return (
+    <Painel title="Histórico pela aplicação" subtitle="Quem gravou no WK por aqui, e quando">
+      {q.error ? <p className="text-xs text-[#B3261E]">{erroMsg(q.error)}</p> : null}
+      {q.data && !q.data.length ? (
+        <p className="text-xs text-muted-foreground">Nada registrado para este pedido.</p>
+      ) : null}
+      {q.data?.length ? (
+        <table className="w-full text-xs">
+          <thead>
+            <tr className="border-b text-left text-muted-foreground">
+              <th className="py-1">Data e hora</th>
+              <th>Usuário WK</th>
+              <th>Ação</th>
+              <th>Detalhe</th>
+            </tr>
+          </thead>
+          <tbody>
+            {q.data.map((r) => (
+              <tr key={r.id} className="border-b align-top">
+                <td className="whitespace-nowrap py-1 pr-3">
+                  {new Date(r.criadoEm).toLocaleString("pt-BR")}
+                </td>
+                <td className="pr-3" title={r.usuarioEmail}>
+                  {r.usuarioWk}
+                </td>
+                <td className="pr-3">{r.acao}</td>
+                <td>{r.detalhe}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : null}
+    </Painel>
   );
 }
 
@@ -545,6 +595,77 @@ function useLotes(login: Login, codigoItem: string, ativo: boolean) {
   });
 }
 
+/**
+ * Local (tanque) que o WK usa nas liberações de cada óleo (visto nos pedidos já liberados).
+ * É preenchido sozinho: o usuário informa só a quantidade.
+ */
+const LOCAL_GRANEL: Record<string, string> = {
+  "01020117": "31",
+  "01020118": "32",
+  "01021334": "33",
+  "01022217": "35",
+  "01030023": "33",
+  "01040120": "37",
+};
+
+/** Granel não tem lote: o usuário informa só a quantidade a liberar. */
+function LiberarGranel({
+  codigoItem,
+  libs,
+  falta,
+  aberto,
+  alternar,
+  liberar,
+}: {
+  codigoItem: string;
+  libs: Record<string, No>[];
+  falta: number;
+  aberto: boolean;
+  alternar: () => void;
+  liberar: (local: string, quantidade: string) => void;
+}) {
+  const [qtd, setQtd] = useState("");
+  const fmtQ = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 4 });
+  const local =
+    libs.map((l) => txt(l["LocalEstocagem"])).find(Boolean) ?? LOCAL_GRANEL[codigoItem] ?? "";
+  const num = numeroWk(qtd);
+  const invalida = !Number.isFinite(num) || num <= 0 || num > falta + 1e-9;
+  const liberado = libs.reduce((t, l) => t + (numeroWk(txt(l["Quantidade"])) || 0), 0);
+  if (falta <= 0)
+    return <p className="mt-3 text-xs text-muted-foreground">Quantidade toda liberada.</p>;
+  if (!local)
+    return (
+      <p className="mt-3 text-xs text-muted-foreground">
+        Produto {codigoItem} ainda sem tanque cadastrado na aplicação: libere direto no WK.
+      </p>
+    );
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+      <Button variant={aberto ? "outline" : "default"} onClick={alternar}>
+        {aberto ? "Fechar" : "Liberar granel"}
+      </Button>
+      {aberto ? (
+        <>
+          <span>
+            Disponível: <strong>{fmtQ(falta)}</strong>
+            {liberado > 0 ? ` (já liberado: ${fmtQ(liberado)})` : ""}
+          </span>
+          <span className="text-muted-foreground">Quantidade a liberar:</span>
+          <Input
+            className={`h-8 w-32 ${num > falta + 1e-9 ? "border-[#B3261E]" : ""}`}
+            placeholder={`máx. ${fmtQ(falta)}`}
+            value={qtd}
+            onChange={(e) => setQtd(e.target.value)}
+          />
+          <Button disabled={invalida} onClick={() => liberar(local, qtd.trim())}>
+            Liberar
+          </Button>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 function ItemEditor({
   it,
   n,
@@ -573,7 +694,8 @@ function ItemEditor({
   const lotes = useLotes(login, txt(it["CodigoItem"]), gordura && aberto);
   const fmtQ = (v: number) => v.toLocaleString("pt-BR", { maximumFractionDigits: 3 });
   const liberado = libs.reduce((t, l) => t + (numeroWk(txt(l["Quantidade"])) || 0), 0);
-  const falta = Math.max(0, quantidade - faturada - liberado);
+  // o liberado do WK já inclui o que foi faturado
+  const falta = Math.max(0, Math.round((quantidade - Math.max(liberado, faturada)) * 1e4) / 1e4);
   const qtdAbaixo = faturada > 0 && (numeroWk(qtd) || 0) < faturada;
   const chave = (l: string, loc: string) => `${l}|${loc}`;
   const jaLiberado = (lote: string, local: string) =>
@@ -738,9 +860,22 @@ function ItemEditor({
           ) : null}
         </>
       ) : (
-        <p className="mt-2 text-xs text-muted-foreground">
-          Sem lote para liberar (só gordura tem lote).
-        </p>
+        <LiberarGranel
+          codigoItem={txt(it["CodigoItem"])}
+          libs={libs}
+          falta={falta}
+          aberto={aberto}
+          alternar={() => setAberto((v) => !v)}
+          liberar={(local, valor) =>
+            pedir(`liberar ${valor} de granel (${nome})`, {
+              tipo: "adicionar",
+              item: n,
+              lote: "",
+              local,
+              quantidade: valor,
+            })
+          }
+        />
       )}
     </div>
   );

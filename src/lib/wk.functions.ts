@@ -183,12 +183,32 @@ export const gravarPedidoSoapWk = createServerFn({ method: "POST" })
         throw new Error("Estado anterior inválido.");
     }
     const { gravarPedidoSoap } = await import("./wk-escrita.server");
-    return gravarPedidoSoap(data.codigo, a, data.simular, {
-      usuario: data.usuario,
-      senha: data.senha,
-      base: data.base,
-      guid: data.guid,
-    });
+    const cred = { usuario: data.usuario, senha: data.senha, base: data.base, guid: data.guid };
+    if (data.simular) return gravarPedidoSoap(data.codigo, a, true, cred);
+
+    const { registrarHistoricoWk } = await import("./wk-historico.server");
+    const linha = {
+      usuario_wk: data.usuario,
+      pedido: data.codigo,
+      acao: a.tipo === "adicionar" ? "liberar" : a.tipo,
+      item: "item" in a ? a.item + 1 : null,
+      quantidade: "quantidade" in a ? String(a.quantidade) : "",
+      lote: "lote" in a ? String(a.lote) : "",
+    };
+    try {
+      const r = await gravarPedidoSoap(data.codigo, a, false, cred);
+      const falha = await registrarHistoricoWk({ ...linha, detalhe: r.resumo.join(" ") });
+      return falha
+        ? { ...r, resumo: [...r.resumo, `ATENÇÃO: não entrou no histórico (${falha}).`] }
+        : r;
+    } catch (e) {
+      // registra também a tentativa com erro: o WK pode ter gravado antes de falhar
+      await registrarHistoricoWk({
+        ...linha,
+        detalhe: `ERRO: ${e instanceof Error ? e.message : String(e)}`,
+      });
+      throw e;
+    }
   });
 
 /**

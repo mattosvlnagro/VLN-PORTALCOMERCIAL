@@ -538,6 +538,7 @@ export function ListaCadencia({
   pesos = {},
   regra,
   onAbrir,
+  onImprimir,
 }: {
   veiculos: VeiculoCadencia[];
   ordens: Record<string, Ordem[]>;
@@ -545,6 +546,7 @@ export function ListaCadencia({
   pesos?: Record<string, number>;
   regra?: BuscaRegra;
   onAbrir?: (v: VeiculoCadencia) => void;
+  onImprimir?: (o: Ordem) => void;
 }) {
   if (carregando && !veiculos.length)
     return <p className="p-4 text-sm text-muted-foreground">Carregando…</p>;
@@ -557,7 +559,7 @@ export function ListaCadencia({
         <thead>
           <tr className="bg-secondary/70 text-[11px] uppercase tracking-wide text-muted-foreground">
             <th className="border px-2 py-1" colSpan={4} />
-            <th className="border px-2 py-1 text-center font-semibold" colSpan={5}>
+            <th className="border px-2 py-1 text-center font-semibold" colSpan={6}>
               Identificação da carga
             </th>
             <th className="border px-2 py-1 text-center font-semibold" colSpan={3}>
@@ -568,6 +570,7 @@ export function ListaCadencia({
             <th className={th}>Placa</th>
             <th className={th}>Motorista</th>
             <th className={th}>Transportadora</th>
+            <th className={th}>OC</th>
             <th className={th + " text-right"}>Cap. (OC)</th>
             <th className={th}>Empresa</th>
             <th className={th}>Movimento</th>
@@ -606,6 +609,36 @@ export function ListaCadencia({
                 </td>
                 <td className={td}>{v.motorista || "—"}</td>
                 <td className={td}>{v.transportadora || "—"}</td>
+                <td className={td + " whitespace-nowrap"}>
+                  {(ordens[v.id] ?? []).filter((o) => o.status !== "cancelada").length ? (
+                    <span className="flex flex-wrap gap-1">
+                      {(ordens[v.id] ?? [])
+                        .filter((o) => o.status !== "cancelada")
+                        .map((o) => (
+                          <button
+                            key={o.id}
+                            type="button"
+                            disabled={!onImprimir}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onImprimir?.(o);
+                            }}
+                            title={`Ordem #${o.numero} · ${o.status === "carregada" ? "Carregada" : "Aberta"}${onImprimir ? " · clique para imprimir" : ""}`}
+                            className={
+                              "rounded-md border px-1.5 py-0.5 text-[10px] font-semibold " +
+                              (o.status === "carregada"
+                                ? "border-[#1F8A43] bg-[#E3F3E7] text-[#1F6B35]"
+                                : "border-[#B88A00] bg-[#FBF5DC] text-[#8A6A00]")
+                            }
+                          >
+                            #{o.numero}
+                          </button>
+                        ))}
+                    </span>
+                  ) : (
+                    "—"
+                  )}
+                </td>
                 <td className={td + " whitespace-nowrap text-right tabular-nums"}>{capOC}</td>
                 <td className={td + " whitespace-nowrap text-center"}>{v.empresa || "—"}</td>
                 <td className={td + " whitespace-nowrap"}>

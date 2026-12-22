@@ -374,8 +374,73 @@ export const salvarVeiculoCadencia = createServerFn({ method: "POST" })
     if (r.error) erroSb(r.error);
     const idVeiculo = String(r.data?.id ?? data.id ?? "");
     if (data.status === "FINALIZADO" && idVeiculo) await finalizarOrdensDoVeiculo(sb, idVeiculo);
+    // trocou placa/motorista: as ordens abertas ligadas ao veículo acompanham
+    if (data.id && idVeiculo) await propagarVeiculoParaOrdens(sb, idVeiculo);
     return { id: idVeiculo };
   });
+
+/**
+ * Placas e motorista do veículo → ordens de carregamento ABERTAS ligadas a ele (as carregadas
+ * ficam como foram). Não derruba o salvamento se o usuário não puder editar ordens.
+ */
+async function propagarVeiculoParaOrdens(
+  sb: Awaited<ReturnType<(typeof import("./supabase-usuario.server"))["sbDoUsuario"]>>["sb"],
+  veiculoId: string,
+) {
+  try {
+    const { data: v } = await sb
+      .from("cadencia_veiculos")
+      .select("placa, placa_carreta, placa_central, motorista, motorista_id")
+      .eq("id", veiculoId)
+      .maybeSingle();
+    if (!v) return;
+    const { data: ordens } = await sb
+      .from("ordens_transporte")
+      .select("id, motorista_nome")
+      .eq("veiculo_id", veiculoId)
+      .eq("status", "aberta");
+    if (!ordens?.length) return;
+    const placa = (x: unknown) => (x ? String(x).toUpperCase().slice(0, 10) : null);
+    const nome = v.motorista ? String(v.motorista).slice(0, 120) : null;
+    let cpf: string | null = null;
+    let cnh: string | null = null;
+    if (v.motorista_id) {
+      const { data: m } = await sb
+        .from("cadencia_motoristas")
+        .select("cpf, cnh")
+        .eq("id", v.motorista_id)
+        .maybeSingle();
+      const c = String(m?.cpf ?? "");
+      if (c.length === 11) cpf = `${c.slice(0, 3)}.${c.slice(3, 6)}.${c.slice(6, 9)}-${c.slice(9)}`;
+      cnh = m?.cnh ? String(m.cnh) : null;
+    }
+    for (const o of ordens) {
+      const mudouMotorista = nome != null && o.motorista_nome !== nome;
+      await sb
+        .from("ordens_transporte")
+        .update({
+          placa1: placa(v.placa),
+          placa2: placa(v.placa_carreta),
+          placa3: placa(v.placa_central),
+          ...(nome != null ? { motorista_nome: nome } : {}),
+          // cadastro conhecido: CPF/CNH dele; outro motorista sem cadastro: limpa os do anterior
+          ...(cpf || cnh
+            ? { motorista_cpf: cpf, motorista_cnh: cnh }
+            : mudouMotorista
+              ? {
+                  motorista_cpf: null,
+                  motorista_cnh: null,
+                  motorista_rg: null,
+                  motorista_fone: null,
+                }
+              : {}),
+        })
+        .eq("id", o.id);
+    }
+  } catch {
+    /* sem permissão para editar ordens: elas continuam como estavam */
+  }
+}
 
 /**
  * Veículo finalizado → as ordens de carregamento abertas dele passam para "carregada"

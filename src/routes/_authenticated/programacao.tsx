@@ -44,7 +44,7 @@ import {
 } from "@/lib/programacao.functions";
 import { listarOrdens, pesosProdutos } from "@/lib/ordens.functions";
 import { listarRemessas, type Remessa } from "@/lib/remessa.functions";
-import { listarPedidosWk, notasDoClienteWk, notasDoPedidoWk } from "@/lib/pedidos.functions";
+import { listarPedidosWk } from "@/lib/pedidos.functions";
 import type { PedidoLinha } from "@/lib/pedidos.server";
 import { mesesDoPeriodo } from "@/lib/periodo";
 import { gerarProgramacaoPdf } from "@/lib/programacao-pdf";
@@ -60,6 +60,7 @@ import {
   type Paletes,
 } from "@/lib/paletizacao";
 import { listarRegrasPallet } from "@/lib/paletizacao.functions";
+import { ProgramacaoAtendimento } from "@/components/programacao-atendimento";
 
 export const Route = createFileRoute("/_authenticated/programacao")({
   component: Pagina,
@@ -274,6 +275,11 @@ function Pagina() {
       return !v;
     });
   const [sel, setSel] = useState<Set<string>>(new Set());
+  /** "atendimento" = por cliente/pedido; "cargas" = lista por data */
+  const [visao, setVisao] = useState<"atendimento" | "cargas">("atendimento");
+  const [versao, setVersao] = useState(0);
+  /** parcela aberta a partir da visão de atendimento (pode ser de outro mês) */
+  const [aberta, setAberta] = useState<Carga | null>(null);
   const [editando, setEditando] = useState<Partial<CargaForm> | null>(null);
   const [reprogramar, setReprogramar] = useState<string[] | null>(null);
   const [erroAcao, setErroAcao] = useState("");
@@ -655,360 +661,417 @@ function Pagina() {
               onChange={(e) => setBusca(e.target.value)}
             />
           </div>
-          <select
-            className="h-9 rounded-lg border bg-card px-2 text-sm text-secondary-foreground"
-            value={fTransp}
-            onChange={(e) => setFTransp(e.target.value)}
-          >
-            <option value="">Todas as transportadoras</option>
-            {transportadoras.map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-          </select>
-          <select
-            className="h-9 rounded-lg border bg-card px-2 text-sm text-secondary-foreground"
-            value={fProduto}
-            onChange={(e) => setFProduto(e.target.value)}
-          >
-            <option value="">Todos os produtos</option>
-            {produtos.map((t) => (
-              <option key={t}>{t}</option>
-            ))}
-          </select>
-        </div>
-
-        {/* situação */}
-        <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b text-sm">
-          {(
-            [
-              ["todas", "Todas"],
-              ["pendentes", "A carregar"],
-              ["carregadas", "Carregadas"],
-              ["problemas", "Atrasos e reprogramações"],
-              ["suspensas", "Suspensas"],
-              ["canceladas", "Canceladas"],
-            ] as [Aba, string][]
-          ).map(([k, l]) => (
-            <button
-              key={k}
-              type="button"
-              onClick={() => {
-                setAba(k);
-                setSel(new Set());
-              }}
-              className={
-                "-mb-px border-b-2 pb-2 transition-colors " +
-                (aba === k
-                  ? "border-primary font-semibold text-secondary-foreground"
-                  : "border-transparent text-muted-foreground hover:text-secondary-foreground")
-              }
-            >
-              {l} <span className="text-xs text-muted-foreground">{contar(k)}</span>
-            </button>
-          ))}
-          {fDia ? (
-            <button
-              type="button"
-              className="mb-2 ml-auto inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-xs"
-              onClick={() => setFDia("")}
-            >
-              {diaSemana(fDia)} {dataBR(fDia)} <X className="h-3 w-3" />
-            </button>
+          {visao === "cargas" ? (
+            <>
+              <select
+                className="h-9 rounded-lg border bg-card px-2 text-sm text-secondary-foreground"
+                value={fTransp}
+                onChange={(e) => setFTransp(e.target.value)}
+              >
+                <option value="">Todas as transportadoras</option>
+                {transportadoras.map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </select>
+              <select
+                className="h-9 rounded-lg border bg-card px-2 text-sm text-secondary-foreground"
+                value={fProduto}
+                onChange={(e) => setFProduto(e.target.value)}
+              >
+                <option value="">Todos os produtos</option>
+                {produtos.map((t) => (
+                  <option key={t}>{t}</option>
+                ))}
+              </select>
+            </>
           ) : null}
         </div>
 
-        {/* clientes programados (coluna lateral / filtro) + tabela */}
-        <div className="flex items-start gap-3">
-          <ListaClientes
-            clientes={clientesProg}
-            sel={fCliente}
-            aberto={clientesAberto}
-            onSel={(c) => {
-              setFCliente(c === fCliente ? "" : c);
-              setSel(new Set());
-            }}
-            onToggle={alternarClientes}
-          />
-          <div className="min-w-0 flex-1 space-y-3">
-            {q.isLoading ? (
-              <Carregando mensagem="Lendo a programação…" compacto />
-            ) : !listaDias.length ? (
-              <Vazio>Nenhuma carga neste período.</Vazio>
-            ) : (
-              <div className="overflow-x-auto rounded-xl border bg-card">
-                <table className="w-full text-xs">
-                  <thead>
-                    <tr className="border-b text-left text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
-                      {podeEditar ? (
-                        <th className="w-9 py-1.5 pl-4">
-                          <input
-                            type="checkbox"
-                            className="accent-[#1F6B35]"
-                            checked={todasSel}
-                            onChange={() =>
-                              setSel(todasSel ? new Set() : new Set(visiveisCli.map((c) => c.id)))
-                            }
-                          />
-                        </th>
-                      ) : null}
-                      <th className="px-3 py-1.5">Data</th>
-                      <th className="px-3 py-1.5">Produto</th>
-                      <th className="min-w-[260px] px-3 py-1.5">Cliente</th>
-                      <th className="px-3 py-1.5 text-right">Carga</th>
-                      <th className="px-3 py-1.5">Transportadora</th>
-                      <th className="px-3 py-1.5">Situação</th>
-                      <th className="px-3 py-1.5">NF</th>
-                      <th className="px-3 py-1.5">Entrega</th>
-                      <th className="w-10 px-3 py-1.5" />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {listaDias.map(([dia, lista]) => {
-                      const ehHoje = dia === hoje;
-                      const passado = dia < hoje;
-                      return (
-                        <Fragment key={dia}>
-                          {lista.map((c, idx) => {
-                            const atrasada = pendente(c) && c.dataCarregamento < hoje;
-                            return (
-                              <tr
-                                key={c.id}
-                                className={
-                                  "group cursor-pointer transition-colors hover:bg-[#F6FAF4] " +
-                                  (idx === 0
-                                    ? "border-t-2 border-[#DDE5D9] "
-                                    : "border-t border-[#EEF1EC] ") +
-                                  (ehHoje && !sel.has(c.id) ? "bg-[#F4FAF2] " : "") +
-                                  (sel.has(c.id) ? "bg-[#EEF6EC] " : "") +
-                                  (c.situacao === "cancelado"
-                                    ? "text-muted-foreground line-through "
-                                    : "")
-                                }
-                                onClick={() => setEditando({ ...cargaParaForm(c) })}
-                              >
-                                {podeEditar ? (
-                                  <td className="py-1.5 pl-4" onClick={(e) => e.stopPropagation()}>
-                                    <input
-                                      type="checkbox"
-                                      className="accent-[#1F6B35]"
-                                      checked={sel.has(c.id)}
-                                      onChange={() =>
-                                        setSel((s) => {
-                                          const n = new Set(s);
-                                          if (n.has(c.id)) n.delete(c.id);
-                                          else n.add(c.id);
-                                          return n;
-                                        })
-                                      }
-                                    />
-                                  </td>
-                                ) : null}
-                                <td
-                                  className={
-                                    "whitespace-nowrap px-3 py-1.5 tabular-nums " +
-                                    (passado
-                                      ? "text-muted-foreground"
-                                      : "text-secondary-foreground")
-                                  }
-                                >
-                                  <span className="font-semibold">{dataBR(dia)}</span>
-                                  <span className="ml-1.5 text-xs text-muted-foreground">
-                                    {diaSemana(dia)}
-                                  </span>
-                                  {ehHoje && idx === 0 ? (
-                                    <span className="ml-1.5 text-[10px] font-bold uppercase text-[#1F6B35]">
-                                      hoje
-                                    </span>
-                                  ) : null}
-                                </td>
-                                <td className="whitespace-nowrap px-3 py-1.5 font-semibold text-secondary-foreground">
-                                  {c.produto}
-                                </td>
-                                <td className="px-3 py-1.5">
-                                  <span className="font-medium">{c.cliente}</span>
-                                  {c.uf ? (
-                                    <span className="ml-1.5 text-xs text-muted-foreground">
-                                      {c.uf}
-                                    </span>
-                                  ) : null}
-                                  {remessas[c.pedidoId] ? (
-                                    <div className="mt-0.5 text-xs font-medium text-[#B45309]">
-                                      Remessa → {remessas[c.pedidoId]!.destinatarioNome}
-                                      {lugarRemessa(remessas[c.pedidoId]!) ? (
-                                        <span className="font-normal text-muted-foreground">
-                                          {" "}
-                                          · {lugarRemessa(remessas[c.pedidoId]!)}
-                                        </span>
-                                      ) : null}
-                                    </div>
-                                  ) : null}
-                                  {c.comentario ? (
-                                    <div className="mt-0.5 line-clamp-1 max-w-[340px] text-xs text-muted-foreground">
-                                      {c.comentario}
-                                    </div>
-                                  ) : null}
-                                </td>
-                                <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">
-                                  {n2(c.toneladas)} t
-                                  {cat === "Gordura" && c.quantidade ? (
-                                    <div className="text-xs text-muted-foreground">
-                                      {n2(c.quantidade)} {c.unidade}
-                                    </div>
-                                  ) : null}
-                                  {(() => {
-                                    const x = palletDe(c);
-                                    if (!x) return null;
-                                    if ("semRegra" in x)
-                                      return (
-                                        <div className="text-[11px] text-[#B3261E]">
-                                          sem regra de paletização
-                                        </div>
-                                      );
-                                    return (
-                                      <div
-                                        className={`max-w-[220px] whitespace-normal text-[11px] font-medium ${
-                                          x.p.sobra ? "text-[#B45309]" : "text-[#1F6B35]"
-                                        }`}
-                                        title={`${x.porPallet} ${c.unidade || "un"} por pallet`}
-                                      >
-                                        {x.texto}
-                                      </div>
-                                    );
-                                  })()}
-                                </td>
-                                <td className="whitespace-nowrap px-3 py-1.5">
-                                  {c.transportadora ? (
-                                    <span
-                                      className="block max-w-[240px] truncate"
-                                      title={c.transportadora}
-                                    >
-                                      {c.transportadora}
-                                    </span>
-                                  ) : (
-                                    <span className="text-xs text-[#B3261E]">a definir</span>
-                                  )}
-                                </td>
-                                <td
-                                  className="whitespace-nowrap px-3 py-1.5"
-                                  title={`Programado em ${dataHora(c.criadoEm)}${
-                                    c.criadoPorEmail ? ` por ${c.criadoPorEmail}` : ""
-                                  }`}
-                                >
-                                  <Situ sit={c.situacao} />
-                                  {c.situacao === "carregado" && c.carregadoEm ? (
-                                    <span className="ml-1 text-xs text-muted-foreground">
-                                      {dataBR(diaDe(c.carregadoEm)).slice(0, 5)}
-                                    </span>
-                                  ) : null}
-                                  {atrasada ? (
-                                    <div className="text-[11px] font-semibold text-[#B3261E]">
-                                      atrasada
-                                    </div>
-                                  ) : c.situacao === "suspenso" ? (
-                                    <div className="text-[11px] text-[#5B3A8C]">
-                                      cliente suspendeu
-                                    </div>
-                                  ) : c.reprogramadaDe && pendente(c) ? (
-                                    <div className="text-[11px] text-muted-foreground">
-                                      era {dataBR(c.reprogramadaDe).slice(0, 5)}
-                                    </div>
-                                  ) : null}
-                                </td>
-                                <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">
-                                  {c.nf || <span className="text-muted-foreground/50">—</span>}
-                                </td>
-                                <td className="whitespace-nowrap px-3 py-1.5 text-muted-foreground">
-                                  {c.dataEntrega ? dataBR(c.dataEntrega).slice(0, 5) : ""}
-                                </td>
-                                <td
-                                  className="px-3 py-1.5 text-right"
-                                  onClick={(e) => e.stopPropagation()}
-                                >
-                                  {podeEditar && pendente(c) ? (
-                                    <button
-                                      type="button"
-                                      title="Marcar como carregado"
-                                      className="rounded-md p-1 text-muted-foreground opacity-0 transition hover:bg-[#E3F1E4] hover:text-[#1F6B35] group-hover:opacity-100"
-                                      onClick={() => mudar([c.id], "carregado")}
-                                    >
-                                      <Check className="h-4 w-4" />
-                                    </button>
-                                  ) : null}
-                                </td>
-                              </tr>
-                            );
-                          })}
-                        </Fragment>
-                      );
-                    })}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
+        <div className="flex gap-1">
+          {(
+            [
+              ["atendimento", "Por cliente e atendimento"],
+              ["cargas", "Lista por data"],
+            ] as const
+          ).map(([k, l]) => (
+            <Button
+              key={k}
+              size="sm"
+              variant={visao === k ? "default" : "outline"}
+              onClick={() => setVisao(k)}
+            >
+              {l}
+            </Button>
+          ))}
         </div>
 
-        {/* ações em lote */}
-        {podeEditar && idsSel.length ? (
-          <div className="fixed bottom-5 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-1 rounded-2xl border bg-card px-3 py-2 text-sm shadow-[0_12px_32px_rgba(10,24,14,0.18)]">
-            <span className="px-2 font-semibold">{idsSel.length} selecionada(s)</span>
-            <span className="mx-1 h-5 w-px bg-border" />
-            <Button size="sm" onClick={() => mudar(idsSel, "carregado")}>
-              <Check className="mr-1 h-4 w-4" /> Carregado
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => mudar(idsSel, "patio")}>
-              No pátio
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => mudar(idsSel, "nao_carregado")}>
-              Não carregado
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setReprogramar(idsSel)}>
-              Reprogramar
-            </Button>
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-[#5B3A8C]"
-              title="Cliente suspendeu o recebimento (não conta como atrasada)"
-              onClick={() => mudar(idsSel, "suspenso")}
-            >
-              <Pause className="mr-1 h-4 w-4" /> Suspender
-            </Button>
-            {selSuspensas ? (
-              <Button
-                size="sm"
-                variant="ghost"
-                title="Volta a ficar programada"
-                onClick={() => mudar(idsSel, "programado")}
-              >
-                <Play className="mr-1 h-4 w-4" /> Retomar
-              </Button>
+        {visao === "atendimento" ? (
+          <ProgramacaoAtendimento
+            inicio={inicio}
+            fim={fim}
+            categoria={cat}
+            busca={busca}
+            podeEditar={podeEditar}
+            transportadoras={TRANSPORTADORAS}
+            toneladasDe={toneladasDe}
+            versao={versao}
+            onAbrir={(c) => {
+              setAberta(c);
+              setEditando(cargaParaForm(c));
+            }}
+            onSalvo={() => {
+              void q.refetch();
+              void q7.refetch();
+            }}
+          />
+        ) : null}
+
+        {visao === "cargas" ? (
+          <>
+            {/* situação */}
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-1 border-b text-sm">
+              {(
+                [
+                  ["todas", "Todas"],
+                  ["pendentes", "A carregar"],
+                  ["carregadas", "Carregadas"],
+                  ["problemas", "Atrasos e reprogramações"],
+                  ["suspensas", "Suspensas"],
+                  ["canceladas", "Canceladas"],
+                ] as [Aba, string][]
+              ).map(([k, l]) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    setAba(k);
+                    setSel(new Set());
+                  }}
+                  className={
+                    "-mb-px border-b-2 pb-2 transition-colors " +
+                    (aba === k
+                      ? "border-primary font-semibold text-secondary-foreground"
+                      : "border-transparent text-muted-foreground hover:text-secondary-foreground")
+                  }
+                >
+                  {l} <span className="text-xs text-muted-foreground">{contar(k)}</span>
+                </button>
+              ))}
+              {fDia ? (
+                <button
+                  type="button"
+                  className="mb-2 ml-auto inline-flex items-center gap-1 rounded-full bg-secondary px-2.5 py-0.5 text-xs"
+                  onClick={() => setFDia("")}
+                >
+                  {diaSemana(fDia)} {dataBR(fDia)} <X className="h-3 w-3" />
+                </button>
+              ) : null}
+            </div>
+
+            {/* clientes programados (coluna lateral / filtro) + tabela */}
+            <div className="flex items-start gap-3">
+              <ListaClientes
+                clientes={clientesProg}
+                sel={fCliente}
+                aberto={clientesAberto}
+                onSel={(c) => {
+                  setFCliente(c === fCliente ? "" : c);
+                  setSel(new Set());
+                }}
+                onToggle={alternarClientes}
+              />
+              <div className="min-w-0 flex-1 space-y-3">
+                {q.isLoading ? (
+                  <Carregando mensagem="Lendo a programação…" compacto />
+                ) : !listaDias.length ? (
+                  <Vazio>Nenhuma carga neste período.</Vazio>
+                ) : (
+                  <div className="overflow-x-auto rounded-xl border bg-card">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="border-b text-left text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                          {podeEditar ? (
+                            <th className="w-9 py-1.5 pl-4">
+                              <input
+                                type="checkbox"
+                                className="accent-[#1F6B35]"
+                                checked={todasSel}
+                                onChange={() =>
+                                  setSel(
+                                    todasSel ? new Set() : new Set(visiveisCli.map((c) => c.id)),
+                                  )
+                                }
+                              />
+                            </th>
+                          ) : null}
+                          <th className="px-3 py-1.5">Data</th>
+                          <th className="px-3 py-1.5">Produto</th>
+                          <th className="min-w-[260px] px-3 py-1.5">Cliente</th>
+                          <th className="px-3 py-1.5 text-right">Carga</th>
+                          <th className="px-3 py-1.5">Transportadora</th>
+                          <th className="px-3 py-1.5">Situação</th>
+                          <th className="px-3 py-1.5">NF</th>
+                          <th className="px-3 py-1.5">Entrega</th>
+                          <th className="w-10 px-3 py-1.5" />
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {listaDias.map(([dia, lista]) => {
+                          const ehHoje = dia === hoje;
+                          const passado = dia < hoje;
+                          return (
+                            <Fragment key={dia}>
+                              {lista.map((c, idx) => {
+                                const atrasada = pendente(c) && c.dataCarregamento < hoje;
+                                return (
+                                  <tr
+                                    key={c.id}
+                                    className={
+                                      "group cursor-pointer transition-colors hover:bg-[#F6FAF4] " +
+                                      (idx === 0
+                                        ? "border-t-2 border-[#DDE5D9] "
+                                        : "border-t border-[#EEF1EC] ") +
+                                      (ehHoje && !sel.has(c.id) ? "bg-[#F4FAF2] " : "") +
+                                      (sel.has(c.id) ? "bg-[#EEF6EC] " : "") +
+                                      (c.situacao === "cancelado"
+                                        ? "text-muted-foreground line-through "
+                                        : "")
+                                    }
+                                    onClick={() => setEditando({ ...cargaParaForm(c) })}
+                                  >
+                                    {podeEditar ? (
+                                      <td
+                                        className="py-1.5 pl-4"
+                                        onClick={(e) => e.stopPropagation()}
+                                      >
+                                        <input
+                                          type="checkbox"
+                                          className="accent-[#1F6B35]"
+                                          checked={sel.has(c.id)}
+                                          onChange={() =>
+                                            setSel((s) => {
+                                              const n = new Set(s);
+                                              if (n.has(c.id)) n.delete(c.id);
+                                              else n.add(c.id);
+                                              return n;
+                                            })
+                                          }
+                                        />
+                                      </td>
+                                    ) : null}
+                                    <td
+                                      className={
+                                        "whitespace-nowrap px-3 py-1.5 tabular-nums " +
+                                        (passado
+                                          ? "text-muted-foreground"
+                                          : "text-secondary-foreground")
+                                      }
+                                    >
+                                      <span className="font-semibold">{dataBR(dia)}</span>
+                                      <span className="ml-1.5 text-xs text-muted-foreground">
+                                        {diaSemana(dia)}
+                                      </span>
+                                      {ehHoje && idx === 0 ? (
+                                        <span className="ml-1.5 text-[10px] font-bold uppercase text-[#1F6B35]">
+                                          hoje
+                                        </span>
+                                      ) : null}
+                                    </td>
+                                    <td className="whitespace-nowrap px-3 py-1.5 font-semibold text-secondary-foreground">
+                                      {c.produto}
+                                    </td>
+                                    <td className="px-3 py-1.5">
+                                      <span className="font-medium">{c.cliente}</span>
+                                      {c.uf ? (
+                                        <span className="ml-1.5 text-xs text-muted-foreground">
+                                          {c.uf}
+                                        </span>
+                                      ) : null}
+                                      {remessas[c.pedidoId] ? (
+                                        <div className="mt-0.5 text-xs font-medium text-[#B45309]">
+                                          Remessa → {remessas[c.pedidoId]!.destinatarioNome}
+                                          {lugarRemessa(remessas[c.pedidoId]!) ? (
+                                            <span className="font-normal text-muted-foreground">
+                                              {" "}
+                                              · {lugarRemessa(remessas[c.pedidoId]!)}
+                                            </span>
+                                          ) : null}
+                                        </div>
+                                      ) : null}
+                                      {c.comentario ? (
+                                        <div className="mt-0.5 line-clamp-1 max-w-[340px] text-xs text-muted-foreground">
+                                          {c.comentario}
+                                        </div>
+                                      ) : null}
+                                    </td>
+                                    <td className="whitespace-nowrap px-3 py-1.5 text-right tabular-nums">
+                                      {n2(c.toneladas)} t
+                                      {cat === "Gordura" && c.quantidade ? (
+                                        <div className="text-xs text-muted-foreground">
+                                          {n2(c.quantidade)} {c.unidade}
+                                        </div>
+                                      ) : null}
+                                      {(() => {
+                                        const x = palletDe(c);
+                                        if (!x) return null;
+                                        if ("semRegra" in x)
+                                          return (
+                                            <div className="text-[11px] text-[#B3261E]">
+                                              sem regra de paletização
+                                            </div>
+                                          );
+                                        return (
+                                          <div
+                                            className={`max-w-[220px] whitespace-normal text-[11px] font-medium ${
+                                              x.p.sobra ? "text-[#B45309]" : "text-[#1F6B35]"
+                                            }`}
+                                            title={`${x.porPallet} ${c.unidade || "un"} por pallet`}
+                                          >
+                                            {x.texto}
+                                          </div>
+                                        );
+                                      })()}
+                                    </td>
+                                    <td className="whitespace-nowrap px-3 py-1.5">
+                                      {c.transportadora ? (
+                                        <span
+                                          className="block max-w-[240px] truncate"
+                                          title={c.transportadora}
+                                        >
+                                          {c.transportadora}
+                                        </span>
+                                      ) : (
+                                        <span className="text-xs text-[#B3261E]">a definir</span>
+                                      )}
+                                    </td>
+                                    <td
+                                      className="whitespace-nowrap px-3 py-1.5"
+                                      title={`Programado em ${dataHora(c.criadoEm)}${
+                                        c.criadoPorEmail ? ` por ${c.criadoPorEmail}` : ""
+                                      }`}
+                                    >
+                                      <Situ sit={c.situacao} />
+                                      {c.situacao === "carregado" && c.carregadoEm ? (
+                                        <span className="ml-1 text-xs text-muted-foreground">
+                                          {dataBR(diaDe(c.carregadoEm)).slice(0, 5)}
+                                        </span>
+                                      ) : null}
+                                      {atrasada ? (
+                                        <div className="text-[11px] font-semibold text-[#B3261E]">
+                                          atrasada
+                                        </div>
+                                      ) : c.situacao === "suspenso" ? (
+                                        <div className="text-[11px] text-[#5B3A8C]">
+                                          cliente suspendeu
+                                        </div>
+                                      ) : c.reprogramadaDe && pendente(c) ? (
+                                        <div className="text-[11px] text-muted-foreground">
+                                          era {dataBR(c.reprogramadaDe).slice(0, 5)}
+                                        </div>
+                                      ) : null}
+                                    </td>
+                                    <td className="whitespace-nowrap px-3 py-1.5 tabular-nums">
+                                      {c.nf || <span className="text-muted-foreground/50">—</span>}
+                                    </td>
+                                    <td className="whitespace-nowrap px-3 py-1.5 text-muted-foreground">
+                                      {c.dataEntrega ? dataBR(c.dataEntrega).slice(0, 5) : ""}
+                                    </td>
+                                    <td
+                                      className="px-3 py-1.5 text-right"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      {podeEditar && pendente(c) ? (
+                                        <button
+                                          type="button"
+                                          title="Marcar como carregado"
+                                          className="rounded-md p-1 text-muted-foreground opacity-0 transition hover:bg-[#E3F1E4] hover:text-[#1F6B35] group-hover:opacity-100"
+                                          onClick={() => mudar([c.id], "carregado")}
+                                        >
+                                          <Check className="h-4 w-4" />
+                                        </button>
+                                      ) : null}
+                                    </td>
+                                  </tr>
+                                );
+                              })}
+                            </Fragment>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* ações em lote */}
+            {podeEditar && idsSel.length ? (
+              <div className="fixed bottom-5 left-1/2 z-20 flex -translate-x-1/2 flex-wrap items-center gap-1 rounded-2xl border bg-card px-3 py-2 text-sm shadow-[0_12px_32px_rgba(10,24,14,0.18)]">
+                <span className="px-2 font-semibold">{idsSel.length} selecionada(s)</span>
+                <span className="mx-1 h-5 w-px bg-border" />
+                <Button size="sm" onClick={() => mudar(idsSel, "carregado")}>
+                  <Check className="mr-1 h-4 w-4" /> Carregado
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => mudar(idsSel, "patio")}>
+                  No pátio
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => mudar(idsSel, "nao_carregado")}>
+                  Não carregado
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setReprogramar(idsSel)}>
+                  Reprogramar
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-[#5B3A8C]"
+                  title="Cliente suspendeu o recebimento (não conta como atrasada)"
+                  onClick={() => mudar(idsSel, "suspenso")}
+                >
+                  <Pause className="mr-1 h-4 w-4" /> Suspender
+                </Button>
+                {selSuspensas ? (
+                  <Button
+                    size="sm"
+                    variant="ghost"
+                    title="Volta a ficar programada"
+                    onClick={() => mudar(idsSel, "programado")}
+                  >
+                    <Play className="mr-1 h-4 w-4" /> Retomar
+                  </Button>
+                ) : null}
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  className="text-[#B3261E]"
+                  onClick={() => mudar(idsSel, "cancelado")}
+                >
+                  Cancelar
+                </Button>
+                <span className="mx-1 h-5 w-px bg-border" />
+                <button
+                  type="button"
+                  title="Limpar seleção"
+                  className="rounded-md p-1 text-muted-foreground hover:bg-secondary"
+                  onClick={() => setSel(new Set())}
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
             ) : null}
-            <Button
-              size="sm"
-              variant="ghost"
-              className="text-[#B3261E]"
-              onClick={() => mudar(idsSel, "cancelado")}
-            >
-              Cancelar
-            </Button>
-            <span className="mx-1 h-5 w-px bg-border" />
-            <button
-              type="button"
-              title="Limpar seleção"
-              className="rounded-md p-1 text-muted-foreground hover:bg-secondary"
-              onClick={() => setSel(new Set())}
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
+          </>
         ) : null}
 
         {editando ? (
           <EditarCarga
             inicial={editando}
             podeEditar={podeEditar}
-            carga={editando.id ? todas.find((c) => c.id === editando.id) : undefined}
+            carga={
+              editando.id
+                ? (todas.find((c) => c.id === editando.id) ??
+                  (aberta?.id === editando.id ? aberta : undefined))
+                : undefined
+            }
             onFechar={() => setEditando(null)}
             onDuplicar={(f) => {
               const { id: _id, ...resto } = f;
@@ -1016,6 +1079,7 @@ function Pagina() {
             }}
             onSalvo={() => {
               setEditando(null);
+              setVersao((v) => v + 1);
               void q.refetch();
               void q7.refetch();
             }}
@@ -1031,6 +1095,7 @@ function Pagina() {
           onFechar={() => setReprogramar(null)}
           onFeito={() => {
             setReprogramar(null);
+            setVersao((v) => v + 1);
             setSel(new Set());
             void q.refetch();
             void q7.refetch();
@@ -1446,91 +1511,6 @@ function EditarCarga({
 
   // NFs do pedido ligado: o carregamento pode ter sido antecipado ou atrasado, então procura
   // dos 3 meses antes da data programada até hoje e mostra as mais próximas primeiro
-  type NfAchada = {
-    nf: string;
-    data: string;
-    peso: number;
-    dias: number;
-    pedidos: string;
-    doPedido: boolean;
-    lugar: string;
-  };
-  const [nfs, setNfs] = useState<NfAchada[] | null>(null);
-  const [procurandoNf, setProcurandoNf] = useState("");
-  const [erroNf, setErroNf] = useState("");
-  async function procurarNf() {
-    if (!f.pedidoNumero && !f.cliente) return;
-    const hoje = HOJE();
-    const ref = f.dataCarregamento || hoje;
-    const ini = somaDias(ref < hoje ? ref : hoje, -90);
-    const meses = mesesDoPeriodo(ini, hoje);
-    setNfs(null);
-    setErroNf("");
-    const achadas = new Map<string, NfAchada>();
-    const dias = (d: string | null) =>
-      d ? Math.round((Date.parse(d) - Date.parse(ref)) / 86_400_000) : 999;
-    const pedido = f.pedidoNumero ?? "";
-    try {
-      // do mês mais recente para o mais antigo (a NF costuma estar perto de hoje)
-      for (const [i, [a, b]] of [...meses].reverse().entries()) {
-        setProcurandoNf(`procurando… mês ${i + 1} de ${meses.length}`);
-        const [doPedido, doCliente] = await Promise.all([
-          pedido
-            ? notasDoPedidoWk({ data: { numero: pedido, inicio: a, fim: b } })
-            : Promise.resolve([]),
-          f.cliente || f.clienteCodigo
-            ? notasDoClienteWk({
-                data: {
-                  clienteId: f.clienteCodigo ?? "",
-                  cliente: f.cliente ?? "",
-                  inicio: a,
-                  fim: b,
-                },
-              })
-            : Promise.resolve([]),
-        ]);
-        // mesmo cliente, qualquer pedido (carga faturada em outro pedido do cliente)
-        for (const n of doCliente)
-          achadas.set(n.nf, {
-            nf: n.nf,
-            data: n.data ?? "",
-            peso: n.pesoLiquido,
-            dias: dias(n.data),
-            pedidos: n.pedidos,
-            doPedido:
-              Boolean(pedido) &&
-              n.pedidos
-                .split(",")
-                .map((x) => x.trim())
-                .includes(pedido),
-            lugar: [n.municipio, n.uf].filter(Boolean).join("/"),
-          });
-        for (const n of doPedido)
-          if (!n.cancelada && n.nf && n.tipo !== "Entrada")
-            achadas.set(String(n.nf), {
-              nf: String(n.nf),
-              data: n.data ?? "",
-              peso: n.pesoLiquido,
-              dias: dias(n.data),
-              pedidos: pedido,
-              doPedido: true,
-              lugar: achadas.get(String(n.nf))?.lugar ?? "",
-            });
-      }
-    } catch (e) {
-      setErroNf(e instanceof Error ? e.message : String(e));
-    } finally {
-      setProcurandoNf("");
-    }
-    setNfs(
-      [...achadas.values()]
-        .sort(
-          (x, y) => Math.abs(x.dias) - Math.abs(y.dias) || Number(y.doPedido) - Number(x.doPedido),
-        )
-        .slice(0, 15),
-    );
-  }
-
   const b = busca.trim().toLowerCase();
   const achados = (pedidos.data ?? [])
     .filter(
@@ -1871,69 +1851,21 @@ function EditarCarga({
               />
             </Campo>
             <Campo label="NF">
-              <div className="flex gap-1">
-                <Input value={f.nf ?? ""} onChange={(e) => set("nf", e.target.value)} />
-                {f.pedidoNumero || f.cliente ? (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={procurarNf}
-                    disabled={Boolean(procurandoNf)}
-                    title="Procurar no WK as NFs do pedido e do cliente perto da data"
-                  >
-                    Buscar
-                  </Button>
-                ) : null}
-              </div>
-              {procurandoNf ? (
-                <div className="mt-1 text-[11px] text-muted-foreground">{procurandoNf}</div>
-              ) : null}
-              {erroNf ? <div className="mt-1 text-[11px] text-[#B3261E]">{erroNf}</div> : null}
-              {nfs && !procurandoNf ? (
-                <div className="mt-1 flex flex-wrap gap-1">
-                  {nfs.length ? (
-                    nfs.map((n) => (
-                      <button
-                        key={n.nf}
-                        type="button"
-                        className={`rounded-full border px-2 py-0.5 text-[11px] hover:bg-secondary ${
-                          f.nf === n.nf ? "border-primary bg-primary/10" : ""
-                        }`}
-                        title={`${n2(n.peso / 1000)} t${n.lugar ? ` · ${n.lugar}` : ""} · pedido ${n.pedidos || "—"}`}
-                        onClick={() =>
-                          setF((x) => ({ ...x, nf: n.nf, dataNf: n.data || x.dataNf || null }))
-                        }
-                      >
-                        NF {n.nf} · {dataBR(n.data)}
-                        {n.dias !== 999 && n.dias !== 0 ? (
-                          <span className="text-muted-foreground">
-                            {" "}
-                            ({n.dias > 0 ? `+${n.dias}` : n.dias} d)
-                          </span>
-                        ) : null}
-                        <span className="text-muted-foreground"> · {n2(n.peso / 1000)} t</span>
-                        {!n.doPedido ? (
-                          <span className="text-[#B45309]"> · pedido {n.pedidos || "—"}</span>
-                        ) : null}
-                      </button>
-                    ))
-                  ) : (
-                    <span className="text-[11px] text-muted-foreground">
-                      nenhuma NF deste pedido ou cliente nos últimos 3 meses
-                    </span>
-                  )}
-                </div>
-              ) : null}
+              <Input
+                value={f.nf ?? ""}
+                inputMode="numeric"
+                placeholder="Número da nota"
+                onChange={(e) => set("nf", e.target.value)}
+              />
             </Campo>
-            <Campo label="Data da NF (= carregado)">
+            <Campo label="Data da NF (opcional)">
               <Input
                 type="date"
                 value={f.dataNf ?? ""}
                 onChange={(e) => set("dataNf", e.target.value || null)}
               />
               <span className="text-[10px] text-muted-foreground">
-                com NF e data, a carga fica como carregada nesse dia
+                com NF, a carga fica como carregada; em branco, usa a data de carregamento
               </span>
             </Campo>
             {novo ? (

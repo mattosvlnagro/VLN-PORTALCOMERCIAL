@@ -28,6 +28,8 @@ export interface Carga {
   categoria: CategoriaCarga;
   transportadoraConfirmada: boolean;
   dataCarregamento: string;
+  /** volume ainda sem data de carregamento (dataCarregamento é só o mês de referência) */
+  semData: boolean;
   chamarEm: string | null;
   produto: string;
   produtoCodigo: string;
@@ -84,7 +86,7 @@ const SELECT =
   "id, categoria, transportadora_confirmada, data_carregamento, chamar_em, produto, produto_codigo, cliente, cliente_codigo, municipio, uf, " +
   "toneladas, quantidade, unidade, pedido_id, pedido_numero, pedido_item, ordem_id, transportadora, " +
   "transportadora_id, valor_frete, situacao, status_viagem, data_entrega, nf, comentario, reprogramada_de, " +
-  "vezes_reprogramada, carregado_em, carregado_por_email, criado_por_email, created_at, updated_at, " +
+  "vezes_reprogramada, sem_data, carregado_em, carregado_por_email, criado_por_email, created_at, updated_at, " +
   "ordens_transporte(numero)";
 
 type Linha = Record<string, unknown> & { ordens_transporte?: { numero: number } | null };
@@ -98,6 +100,7 @@ function paraCarga(r: Linha): Carga {
     categoria: r["categoria"] === "Gordura" ? "Gordura" : "Granel",
     transportadoraConfirmada: Boolean(r["transportadora_confirmada"]),
     dataCarregamento: s(r["data_carregamento"]),
+    semData: Boolean(r["sem_data"]),
     chamarEm: (r["chamar_em"] as string) ?? null,
     produto: s(r["produto"]),
     produtoCodigo: s(r["produto_codigo"]),
@@ -171,6 +174,7 @@ export const listarProgramacao = createServerFn({ method: "POST" })
     const { data: rows, error } = await sb
       .from("programacao_cargas")
       .select(SELECT)
+      .eq("sem_data", false)
       .gte("data_carregamento", p.inicio)
       .lte("data_carregamento", p.fim)
       .order("data_carregamento", { ascending: true })
@@ -178,6 +182,163 @@ export const listarProgramacao = createServerFn({ method: "POST" })
       .limit(3000);
     if (error) erroSb(error);
     return (rows as unknown as Linha[]).map(paraCarga);
+  });
+
+/** Atendimento do mês: as cargas do período e o faturado, no mesmo período, dos pedidos delas. */
+export const atendimentoProgramacao = createServerFn({ method: "POST" })
+  .inputValidator((i: { inicio: string; fim: string }) => {
+    const inicio = data(i?.inicio);
+    const fim = data(i?.fim);
+    if (!inicio || !fim) throw new Error("Período inválido.");
+    return { inicio, fim };
+  })
+  .handler(async ({ data: p }) => {
+    const { sb } = await sbDoUsuario();
+    const { data: rows, error } = await sb
+      .from("programacao_cargas")
+      .select(SELECT)
+      .neq("situacao", "cancelado")
+      .gte("data_carregamento", p.inicio)
+      .lte("data_carregamento", p.fim)
+      .limit(3000);
+    if (error) erroSb(error);
+    const cargas = (rows as unknown as Linha[]).map(paraCarga);
+
+    const numeros = new Set(cargas.map((c) => c.pedidoNumero).filter(Boolean));
+    /** toneladas faturadas no período, por número de pedido */
+    const faturado: Record<string, number> = {};
+    let erroNotas = "";
+    const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+    if (numeros.size && p.inicio <= hoje) {
+      try {
+        const { garanteAcessoWk } = await import("./wk-acesso.server");
+        await garanteAcessoWk(["wk_programacao", "wk_notas"]);
+        const { notasDoPeriodo } = await import("./notas-cache.server");
+        const r = await notasDoPeriodo(p.inicio, p.fim < hoje ? p.fim : hoje);
+        for (const n of r.notas) {
+          if (n.cancelada || n.tipo === "Entrada") continue;
+          const peds = n.pedidos
+            .split(",")
+            .map((x) => x.trim())
+            .filter(Boolean);
+          for (const ped of peds)
+            if (numeros.has(ped))
+              faturado[ped] = (faturado[ped] ?? 0) + n.pesoLiquido / 1000 / peds.length;
+        }
+      } catch (e) {
+        erroNotas = e instanceof Error ? e.message : String(e);
+      }
+    }
+    return { cargas, faturado, erroNotas };
+  });
+
+/**
+ * Informa as datas de um volume que estava sem data. Se for só parte do volume, separa essa
+ * parte numa carga nova e o restante continua sem data.
+ */
+export const definirDatas = createServerFn({ method: "POST" })
+  .inputValidator(
+    (i: { id: string; dataCarregamento: string; dataEntrega?: string; fracao: number }) => {
+      const id = String(i?.id ?? "");
+      const dataCarregamento = data(i?.dataCarregamento);
+      const fracao = Number(i?.fracao);
+      if (!ID.test(id)) throw new Error("Carga inválida.");
+      if (!dataCarregamento) throw new Error("Informe a data de carregamento.");
+      if (!(fracao > 0 && fracao <= 1.000001)) throw new Error("Volume inválido.");
+      return { id, dataCarregamento, dataEntrega: data(i?.dataEntrega), fracao };
+    },
+  )
+  .handler(async ({ data: p }) => {
+    const { sb, email } = await sbDoUsuario();
+    const { data: antes, error: e0 } = await sb
+      .from("programacao_cargas")
+      .select("*")
+      .eq("id", p.id)
+      .eq("sem_data", true)
+      .single();
+    if (e0 || !antes) throw new Error("Esse volume já recebeu data ou não existe mais.");
+    const datas = {
+      data_carregamento: p.dataCarregamento,
+      data_entrega: p.dataEntrega ?? antes["data_entrega"],
+      sem_data: false,
+    };
+    const detalhe = `Carregamento em ${br(p.dataCarregamento)}`;
+
+    if (p.fracao >= 0.999999) {
+      const { data: r, error } = await sb
+        .from("programacao_cargas")
+        .update(datas)
+        .eq("id", p.id)
+        .eq("sem_data", true)
+        .select("id");
+      if (error) erroSb(error);
+      if (!r?.length) throw new Error("Sem permissão para alterar.");
+      await registrar(sb, email, [p.id], "Data definida", detalhe);
+      return { ok: true };
+    }
+
+    const parte = (v: unknown) => Math.round(Number(v) * p.fracao * 1000) / 1000;
+    const total = Number(antes["toneladas"]);
+    const t = parte(total);
+    const q = antes["quantidade"] == null ? null : Number(antes["quantidade"]);
+    const qParte = q == null ? null : parte(q);
+    // primeiro reduz o restante (só se ninguém mexeu), depois cria a parte com data
+    const { data: r, error } = await sb
+      .from("programacao_cargas")
+      .update({
+        toneladas: Math.round((total - t) * 1000) / 1000,
+        quantidade: q == null ? null : Math.round((q - qParte!) * 1000) / 1000,
+      })
+      .eq("id", p.id)
+      .eq("toneladas", antes["toneladas"])
+      .select("id");
+    if (error) erroSb(error);
+    if (!r?.length) throw new Error("O volume mudou ou falta permissão. Atualize e tente de novo.");
+    const { id: _id, created_at: _c, updated_at: _u, ...copia } = antes as Record<string, unknown>;
+    const { data: nova, error: e1 } = await sb
+      .from("programacao_cargas")
+      .insert({ ...copia, ...datas, toneladas: t, quantidade: qParte })
+      .select("id");
+    if (e1 || !nova) {
+      await sb
+        .from("programacao_cargas")
+        .update({ toneladas: total, quantidade: q })
+        .eq("id", p.id);
+      erroSb(e1);
+    }
+    await registrar(
+      sb,
+      email,
+      nova.map((x) => x.id as string),
+      "Data definida",
+      detalhe,
+    );
+    return { ok: true };
+  });
+
+/** A logística define a transportadora depois que o comercial programou as datas. */
+export const definirTransportadora = createServerFn({ method: "POST" })
+  .inputValidator((i: { id: string; transportadora: string; transportadoraId?: string }) => {
+    const id = String(i?.id ?? "");
+    const transportadora = txt(i?.transportadora, 200);
+    if (!ID.test(id)) throw new Error("Carga inválida.");
+    if (!transportadora) throw new Error("Informe a transportadora.");
+    return { id, transportadora, transportadoraId: txt(i?.transportadoraId, 40) };
+  })
+  .handler(async ({ data: p }) => {
+    const { sb, email } = await sbDoUsuario();
+    const { data: r, error } = await sb
+      .from("programacao_cargas")
+      .update({
+        transportadora: p.transportadora,
+        transportadora_id: p.transportadoraId || null,
+      })
+      .eq("id", p.id)
+      .select("id");
+    if (error) erroSb(error);
+    if (!r?.length) throw new Error("Carga não encontrada ou sem permissão para alterar.");
+    await registrar(sb, email, [p.id], "Transportadora definida", p.transportadora);
+    return { ok: true };
   });
 
 /** Cargas ligadas a pedidos (para mostrar em Pedidos): "pedidoId" → cargas não canceladas. */
@@ -253,7 +414,15 @@ export interface CargaForm {
   /** cria N cargas iguais (ex.: 3 carretas no mesmo dia) */
   repetir?: number;
   /** nova programação com várias datas para o mesmo cliente/produto (uma carga por data × repetir) */
-  datas?: { data: string; toneladas?: number | null; quantidade?: number | null }[];
+  datas?: {
+    data: string;
+    toneladas?: number | null;
+    quantidade?: number | null;
+    dataEntrega?: string;
+    semData?: boolean;
+    transportadora?: string;
+    transportadoraId?: string;
+  }[];
   /** data de emissão da NF = data em que carregou */
   dataNf?: string | null;
 }
@@ -266,7 +435,7 @@ function validar(i: CargaForm) {
   const cliente = txt(i?.cliente, 200);
   if (!cliente) throw new Error("Informe o cliente.");
   const toneladas = Math.round(Number(i?.toneladas) * 1000) / 1000;
-  if (!(toneladas >= 0) || toneladas > 200) throw new Error("Toneladas inválidas.");
+  if (!(toneladas >= 0) || toneladas > 100_000) throw new Error("Toneladas inválidas.");
   const quantidade =
     i?.quantidade == null || i.quantidade === ("" as unknown) ? null : Number(i.quantidade);
   const frete =
@@ -281,12 +450,26 @@ function validar(i: CargaForm) {
       return {
         data: data(d?.data),
         toneladas:
-          Number.isFinite(t) && t >= 0 && t <= 200 ? Math.round(t * 1000) / 1000 : toneladas,
+          Number.isFinite(t) && t >= 0 && t <= 100_000 ? Math.round(t * 1000) / 1000 : toneladas,
         quantidade: q != null && Number.isFinite(q) ? q : null,
+        transportadora: txt(d?.transportadora, 200),
+        transportadoraId: txt(d?.transportadoraId, 40),
+        dataEntrega: data(d?.dataEntrega),
+        semData: Boolean(d?.semData),
       };
     })
-    .filter((d): d is { data: string; toneladas: number; quantidade: number | null } =>
-      Boolean(d.data),
+    .filter(
+      (
+        d,
+      ): d is {
+        data: string;
+        toneladas: number;
+        quantidade: number | null;
+        transportadora: string;
+        transportadoraId: string;
+        dataEntrega: string | null;
+        semData: boolean;
+      } => Boolean(d.data),
     )
     .slice(0, 62);
   return {
@@ -325,18 +508,42 @@ function validar(i: CargaForm) {
 
 const br = (d: string | null | undefined) => (d ? d.split("-").reverse().join("/") : "—");
 
+/** Cada nota fiscal pertence a uma única carga da programação (canceladas não contam). */
+async function garanteNfLivre(
+  sb: Awaited<ReturnType<typeof sbDoUsuario>>["sb"],
+  nf: string,
+  id: string | undefined,
+) {
+  const numeros = (v: string) => (v.match(/\d+/g) ?? []).map(Number).filter(Boolean);
+  for (const n of numeros(nf)) {
+    const { data: outras, error } = await sb
+      .from("programacao_cargas")
+      .select("id, nf, cliente, data_carregamento")
+      .neq("situacao", "cancelado")
+      .ilike("nf", `%${n}%`);
+    if (error) erroSb(error);
+    const uso = (outras ?? []).find((o) => o.id !== id && numeros(String(o.nf)).includes(n));
+    if (uso)
+      throw new Error(
+        `A NF ${n} já está na carga de ${uso.cliente} de ${br(String(uso.data_carregamento))}.`,
+      );
+  }
+}
+
 export const salvarCarga = createServerFn({ method: "POST" })
   .inputValidator((i: CargaForm) => validar(i))
   .handler(async ({ data: p }) => {
     const { sb, email } = await sbDoUsuario();
-    // com NF: carregou na data da NF
-    const carregou = p.dataNf
-      ? {
-          situacao: "carregado",
-          carregado_em: `${p.dataNf}T12:00:00-03:00`,
-          carregado_por_email: email || null,
-        }
-      : {};
+    if (p.linha.nf) await garanteNfLivre(sb, p.linha.nf, p.id);
+    // com NF: carregou na data da NF (ou, sem ela, no dia do carregamento, nunca no futuro)
+    const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
+    const carregadoNo = (dia: string) => ({
+      situacao: "carregado",
+      carregado_em: `${dia}T12:00:00-03:00`,
+      carregado_por_email: email || null,
+    });
+    const semDataNf = p.linha.data_carregamento < hoje ? p.linha.data_carregamento : hoje;
+    const carregou = p.linha.nf ? carregadoNo(p.dataNf || semDataNf) : {};
     if (!p.id) {
       // várias datas de uma vez (mesmo cliente e produto); sem lista, só a data do formulário
       const datas = p.datas.length
@@ -353,12 +560,20 @@ export const salvarCarga = createServerFn({ method: "POST" })
           ...p.linha,
           data_carregamento: d.data,
           toneladas: d.toneladas,
+          // sempre enviar: no insert em lote, chave ausente vira NULL (coluna NOT NULL)
+          sem_data: "semData" in d && Boolean(d.semData),
+          ...("dataEntrega" in d && d.dataEntrega ? { data_entrega: d.dataEntrega } : {}),
+          ...("transportadora" in d && d.transportadora
+            ? { transportadora: d.transportadora, transportadora_id: d.transportadoraId || null }
+            : {}),
           quantidade: p.datas.length ? (d.quantidade ?? p.linha.quantidade) : p.linha.quantidade,
           ...carregou,
           criado_por_email: email || null,
         })),
       );
       if (linhas.length > 200) throw new Error("No máximo 200 cargas por vez.");
+      if (p.linha.nf && linhas.length > 1)
+        throw new Error("A NF vale para uma carga só. Deixe a NF em branco ao criar várias.");
       const { data: rows, error } = await sb.from("programacao_cargas").insert(linhas).select("id");
       if (error || !rows) erroSb(error);
       await registrar(
@@ -375,13 +590,19 @@ export const salvarCarga = createServerFn({ method: "POST" })
       .select("data_carregamento, situacao, vezes_reprogramada")
       .eq("id", p.id)
       .single();
+    // já estava carregada e não informou data: mantém o dia em que carregou
     if (e0 || !antes) erroSb(e0);
     // mudar a data aqui é só correção de digitação (não marca como reprogramada);
     // para reprogramar de verdade use a ação "Reprogramar"
     const mudouData = antes.data_carregamento !== p.linha.data_carregamento;
     const { data: r, error } = await sb
       .from("programacao_cargas")
-      .update({ ...p.linha, ...carregou })
+      // informar outra data tira a marca de "sem data"
+      .update({
+        ...p.linha,
+        ...(antes.situacao === "carregado" && !p.dataNf ? {} : carregou),
+        ...(mudouData ? { sem_data: false } : {}),
+      })
       .eq("id", p.id)
       .select("id");
     if (error) erroSb(error);

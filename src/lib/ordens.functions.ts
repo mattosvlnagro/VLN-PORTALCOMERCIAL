@@ -357,10 +357,12 @@ async function camposDoVeiculo(
   sb: Awaited<ReturnType<typeof sbDoUsuario>>["sb"],
   veiculoId: string,
   transporte: Record<string, string | null>,
-): Promise<Record<string, string>> {
+  /** true: o veículo manda (vínculo/troca); false: só preenche o que estiver vazio na ordem */
+  sobrescrever = false,
+): Promise<Record<string, string | null>> {
   const { data } = await sb
     .from("cadencia_veiculos")
-    .select("placa, placa_carreta, placa_central, motorista")
+    .select("placa, placa_carreta, placa_central, motorista, motorista_id")
     .eq("id", veiculoId)
     .maybeSingle();
   const v = data as {
@@ -368,18 +370,47 @@ async function camposDoVeiculo(
     placa_carreta?: string | null;
     placa_central?: string | null;
     motorista?: string | null;
+    motorista_id?: string | null;
   } | null;
   if (!v) return {};
-  const out: Record<string, string> = {};
+  const out: Record<string, string | null> = {};
   const placa = (x: unknown) =>
     String(x ?? "")
       .toUpperCase()
       .slice(0, 10);
-  if (!transporte["motorista_nome"] && v.motorista)
-    out["motorista_nome"] = String(v.motorista).slice(0, 120);
-  if (!transporte["placa1"] && v.placa) out["placa1"] = placa(v.placa);
-  if (!transporte["placa2"] && v.placa_carreta) out["placa2"] = placa(v.placa_carreta);
-  if (!transporte["placa3"] && v.placa_central) out["placa3"] = placa(v.placa_central);
+  const vazio = (k: string) => sobrescrever || !transporte[k];
+  if (vazio("motorista_nome") && v.motorista) {
+    const nome = String(v.motorista).slice(0, 120);
+    // outro motorista na ordem: os documentos do anterior não valem mais
+    if (sobrescrever && transporte["motorista_nome"] && transporte["motorista_nome"] !== nome) {
+      out["motorista_cpf"] = null;
+      out["motorista_cnh"] = null;
+      out["motorista_rg"] = null;
+      out["motorista_fone"] = null;
+    }
+    out["motorista_nome"] = nome;
+  }
+  // motorista cadastrado: CPF e CNH vêm do cadastro
+  if (v.motorista_id && (sobrescrever || !transporte["motorista_cpf"])) {
+    const { data: m } = await sb
+      .from("cadencia_motoristas")
+      .select("cpf, cnh")
+      .eq("id", v.motorista_id)
+      .maybeSingle();
+    const c = String((m as { cpf?: string } | null)?.cpf ?? "");
+    if (c.length === 11)
+      out["motorista_cpf"] = `${c.slice(0, 3)}.${c.slice(3, 6)}.${c.slice(6, 9)}-${c.slice(9)}`;
+    const h = String((m as { cnh?: string } | null)?.cnh ?? "");
+    if (h) out["motorista_cnh"] = h;
+  }
+  if (vazio("placa1") && v.placa) out["placa1"] = placa(v.placa);
+  if (sobrescrever) {
+    out["placa2"] = v.placa_carreta ? placa(v.placa_carreta) : null;
+    out["placa3"] = v.placa_central ? placa(v.placa_central) : null;
+  } else {
+    if (!transporte["placa2"] && v.placa_carreta) out["placa2"] = placa(v.placa_carreta);
+    if (!transporte["placa3"] && v.placa_central) out["placa3"] = placa(v.placa_central);
+  }
   return out;
 }
 
@@ -635,17 +666,19 @@ export const vincularOrdemVeiculo = createServerFn({ method: "POST" })
   .handler(async ({ data }) => {
     const { sb } = await sbDoUsuario();
     // ao ligar, também grava placa/motorista do veículo na ordem (o que estiver vazio)
-    let extra: Record<string, string> = {};
+    let extra: Record<string, string | null> = {};
     if (data.veiculoId) {
       const { data: atual } = await sb
         .from("ordens_transporte")
         .select("motorista_nome, placa1, placa2, placa3")
         .eq("id", data.ordemId)
         .maybeSingle();
+      // o veículo manda: placa e motorista da ordem passam a ser os dele
       extra = await camposDoVeiculo(
         sb,
         data.veiculoId,
         (atual ?? {}) as Record<string, string | null>,
+        true,
       );
     }
     // ligar: só ordem em aberto (desligar vale para qualquer uma)

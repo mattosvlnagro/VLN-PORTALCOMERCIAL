@@ -1,6 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { Link2 } from "lucide-react";
 import { PageGuard, useAccess } from "@/components/page-guard";
 import {
   Abas,
@@ -235,6 +236,19 @@ function CamposTransporte({
 
 /* --------------------- colunas da lista (por usuário) --------------------- */
 
+/** Sinal de que a ordem já está ligada a um veículo da Cadência. */
+function SeloVinculo({ placa }: { placa?: string }) {
+  return (
+    <span
+      className="inline-flex items-center gap-1 rounded-full bg-[#E3F1E4] px-2 py-0.5 text-[11px] font-semibold text-[#1F6B35]"
+      title="Ordem vinculada a um veículo da Cadência"
+    >
+      <Link2 className="h-3 w-3" />
+      Vinculada{placa ? ` · ${placa}` : ""}
+    </span>
+  );
+}
+
 const DEF_COLUNAS: Record<string, Coluna> = {
   numero: { key: "numero", label: "Ordem", render: (r) => <b>#{String(r["numero"])}</b> },
   criadoEm: {
@@ -275,7 +289,13 @@ const DEF_COLUNAS: Record<string, Coluna> = {
     label: "Situação",
     render: (r) => {
       const s = STATUS[r["status"] as StatusOrdem];
-      return <Selo tom={s.tom}>{s.label}</Selo>;
+      const placa = (r["transporte"] as { placa1?: string } | undefined)?.placa1 ?? "";
+      return (
+        <span className="inline-flex flex-wrap items-center gap-1">
+          <Selo tom={s.tom}>{s.label}</Selo>
+          {r["veiculoId"] ? <SeloVinculo placa={placa} /> : null}
+        </span>
+      );
     },
   },
   criadoPorEmail: { key: "criadoPorEmail", label: "Criada por" },
@@ -1956,6 +1976,7 @@ function DetalheOrdem({
 
         <div className="flex flex-wrap items-center gap-2">
           <Selo tom={STATUS[o.status].tom}>{STATUS[o.status].label}</Selo>
+          {o.veiculoId ? <SeloVinculo placa={o.transporte.placa1} /> : null}
           <span className="text-sm text-muted-foreground">
             {o.cargas.length} carga(s) · {resumoQtd(itens)}
           </span>

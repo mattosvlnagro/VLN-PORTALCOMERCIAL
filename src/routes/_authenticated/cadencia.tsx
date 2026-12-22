@@ -117,7 +117,7 @@ function Pagina() {
   const pdf = useDadosPdf();
   const regra = useMemo(() => indiceRegras(pdf.regras ?? REGRAS_PADRAO), [pdf.regras]);
   // finalizados/cancelados são carregados a partir desta data (7 dias atrás)
-  const [desde] = useEstadoSalvo("desde", () => {
+  const [desde, setDesde] = useEstadoSalvo("desde", () => {
     const d = new Date();
     d.setDate(d.getDate() - 7);
     return isoDia(d);
@@ -161,18 +161,29 @@ function Pagina() {
     });
   }, [todos, ordens, busca, movimento]);
   const ativos = useMemo(() => filtrados.filter((v) => ATIVO(v.status)), [filtrados]);
-  // Lista: em aberto com ordem criada + todas as descargas; sem check-in nem finalizados
-  const veiculosLista = useMemo(
-    () =>
-      filtrados.filter(
-        (v) =>
-          ATIVO(v.status) &&
-          v.status !== "CHECKIN" &&
-          (v.movimento === "DESCARREGAR" ||
-            (ordens[v.id] ?? []).some((o) => o.status !== "cancelada")),
-      ),
-    [filtrados, ordens],
+  const admin = Boolean(access?.isAdmin);
+  // Lista: em aberto com ordem criada + todas as descargas (sem check-in).
+  // Administrador vê também, no fim, os já carregados (finalizados desde a data escolhida).
+  // administrador escolhe: todos, só os pendentes (em aberto) ou só os carregados
+  const [verLista, setVerLista] = useEstadoSalvo<"todos" | "pendentes" | "carregados">(
+    "lista-ver",
+    "todos",
   );
+  const veiculosLista = useMemo(() => {
+    const abertos = filtrados.filter(
+      (v) =>
+        ATIVO(v.status) &&
+        v.status !== "CHECKIN" &&
+        (v.movimento === "DESCARREGAR" ||
+          (ordens[v.id] ?? []).some((o) => o.status !== "cancelada")),
+    );
+    if (!admin || verLista === "pendentes") return abertos;
+    const quando = (v: VeiculoCadencia) => Date.parse(v.saida || v.checkin);
+    const carregados = filtrados
+      .filter((v) => v.status === "FINALIZADO" && v.movimento === "CARREGAR")
+      .sort((a, b) => quando(b) - quando(a));
+    return verLista === "carregados" ? carregados : [...abertos, ...carregados];
+  }, [filtrados, ordens, admin, verLista]);
 
   const hoje = isoDia(new Date());
   const contar = (f: (v: VeiculoCadencia) => boolean) => ativos.filter(f).length;
@@ -346,14 +357,51 @@ function Pagina() {
             onImprimir={imprimir}
           />
         ) : (
-          <ListaCadencia
-            veiculos={veiculosLista}
-            ordens={ordens}
-            carregando={q.isLoading}
-            pesos={pdf.pesos}
-            regra={regra}
-            onAbrir={(v) => setAberto(v.id)}
-          />
+          <>
+            {admin ? (
+              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                <div className="flex gap-1">
+                  {(
+                    [
+                      ["todos", "Todos"],
+                      ["pendentes", "Somente pendentes"],
+                      ["carregados", "Somente carregados"],
+                    ] as const
+                  ).map(([k, t]) => (
+                    <Button
+                      key={k}
+                      size="sm"
+                      variant={verLista === k ? "default" : "outline"}
+                      className="h-8"
+                      onClick={() => setVerLista(k)}
+                    >
+                      {t}
+                    </Button>
+                  ))}
+                </div>
+                {verLista !== "pendentes" ? (
+                  <label className="flex items-center gap-2">
+                    Carregados com check-in desde
+                    <Input
+                      type="date"
+                      className="h-8 w-40"
+                      value={desde}
+                      onChange={(e) => e.target.value && setDesde(e.target.value)}
+                    />
+                  </label>
+                ) : null}
+              </div>
+            ) : null}
+            <ListaCadencia
+              onImprimir={imprimir}
+              veiculos={veiculosLista}
+              ordens={ordens}
+              carregando={q.isLoading}
+              pesos={pdf.pesos}
+              regra={regra}
+              onAbrir={(v) => setAberto(v.id)}
+            />
+          </>
         )}
 
         {editando ? (

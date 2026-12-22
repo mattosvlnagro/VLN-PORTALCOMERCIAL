@@ -256,19 +256,38 @@ const somaDias = (iso: string, d: number) =>
 
 // Nomes de cliente inseridos manualmente no Supabase (tabela cliente_nomes).
 // Fallback para quando o WK não devolve o nome. Guarda por 1 minuto.
-let cacheNomesManuais: { ate: number; v: Map<string, { nome: string; cnpj: string }> } | null =
-  null;
-async function nomesManuais(): Promise<Map<string, { nome: string; cnpj: string }>> {
+interface NomeManual {
+  nome: string;
+  cnpj: string;
+  cep: string;
+  municipio: string;
+  uf: string;
+  endereco: string;
+}
+let cacheNomesManuais: { ate: number; v: Map<string, NomeManual> } | null = null;
+async function nomesManuais(): Promise<Map<string, NomeManual>> {
   if (cacheNomesManuais && cacheNomesManuais.ate > Date.now()) return cacheNomesManuais.v;
   try {
     const { sbDoUsuario } = await import("./supabase-usuario.server");
     const { sb } = await sbDoUsuario();
-    const { data, error } = await sb.from("cliente_nomes").select("cliente_id, nome, cnpj");
-    if (error) throw error;
-    const v = new Map<string, { nome: string; cnpj: string }>();
-    for (const r of (data ?? []) as Record<string, unknown>[]) {
+    let res = await sb
+      .from("cliente_nomes")
+      .select("cliente_id, nome, cnpj, cep, municipio, uf, endereco");
+    // colunas de local ainda não criadas no Supabase: segue só com nome e CNPJ
+    if (res.error) res = await sb.from("cliente_nomes").select("cliente_id, nome, cnpj");
+    if (res.error) throw res.error;
+    const v = new Map<string, NomeManual>();
+    for (const r of (res.data ?? []) as unknown as Record<string, unknown>[]) {
       const id = String(r["cliente_id"] ?? "");
-      if (id) v.set(id, { nome: String(r["nome"] ?? ""), cnpj: String(r["cnpj"] ?? "") });
+      if (id)
+        v.set(id, {
+          nome: String(r["nome"] ?? ""),
+          cnpj: String(r["cnpj"] ?? ""),
+          cep: String(r["cep"] ?? ""),
+          municipio: String(r["municipio"] ?? ""),
+          uf: String(r["uf"] ?? "").toUpperCase(),
+          endereco: String(r["endereco"] ?? ""),
+        });
     }
     cacheNomesManuais = { ate: Date.now() + 60_000, v };
     return v;
@@ -413,13 +432,23 @@ export async function buscarPedidos(
         cnpj: c?.cpfCnpj || clienteWk(p.idCliente)?.cnpj || man?.cnpj || "",
         ...(() => {
           const e = enderecoWk(c?.codigo || clienteWk(p.idCliente)?.codigo);
+          // local digitado à mão (Nomes de clientes) vale mais que o do cadastro do WK
+          const manual = man?.municipio
+            ? [
+                man.endereco,
+                man.municipio && man.uf ? `${man.municipio}/${man.uf}` : man.municipio,
+                man.cep ? `CEP ${man.cep}` : "",
+              ]
+                .filter(Boolean)
+                .join(" – ")
+            : "";
           return {
-            endereco: enderecoTexto(e),
-            municipio: e?.municipio ?? "",
+            endereco: manual || enderecoTexto(e) || man?.endereco || "",
+            municipio: man?.municipio || e?.municipio || "",
             telefone: e?.telefone ?? "",
           };
         })(),
-        uf: ufDe(c) || clienteWk(p.idCliente)?.uf || "",
+        uf: (man?.municipio && man.uf) || ufDe(c) || clienteWk(p.idCliente)?.uf || man?.uf || "",
         representante: [...new Set(rep)].join(", "),
         transportadora: nome(transp.get(p.transporte?.idTransportadora ?? "")),
         fretePorConta:
