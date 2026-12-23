@@ -22,6 +22,7 @@ import {
   salvarCarga,
   type Carga,
   type CategoriaCarga,
+  type LocalCarga,
 } from "@/lib/programacao.functions";
 import { listarRemessas, type Remessa } from "@/lib/remessa.functions";
 
@@ -48,6 +49,11 @@ const SITUACAO: Record<SituacaoParcela, { rotulo: string; cls: string }> = {
   parcial: { rotulo: "parcial", cls: "border-[#C9D8F0] bg-[#E8F0FB] text-[#1F4E8C]" },
   atrasada: { rotulo: "atrasada", cls: "border-[#F2C7C3] bg-[#FBE4E2] text-[#B3261E]" },
   programada: { rotulo: "programada", cls: "border-[#D5DED2] bg-white text-[#5B6B60]" },
+  carregada: {
+    rotulo: "carregada, sem NF",
+    cls: "border-[#F0DDB0] bg-[#FCF3DC] text-[#8A5300]",
+  },
+  semNota: { rotulo: "NF não encontrada", cls: "border-[#F0DDB0] bg-[#FCF3DC] text-[#8A5300]" },
   fora: { rotulo: "suspensa", cls: "border-[#DDD] bg-[#F2F2F2] text-[#888]" },
 };
 
@@ -55,7 +61,9 @@ export function ProgramacaoAtendimento({
   inicio,
   fim,
   categoria,
+  local,
   busca,
+  aPartirDe,
   podeEditar,
   transportadoras,
   toneladasDe,
@@ -66,7 +74,10 @@ export function ProgramacaoAtendimento({
   inicio: string;
   fim: string;
   categoria: CategoriaCarga;
+  local: LocalCarga;
   busca: string;
+  /** filtra as cargas com carregamento a partir deste dia ("" = mês todo) */
+  aPartirDe: string;
   podeEditar: boolean;
   transportadoras: Transportadora[];
   toneladasDe: Tonelagem;
@@ -93,7 +104,8 @@ export function ProgramacaoAtendimento({
   const grupos = useMemo(() => {
     const m = new Map<string, Carga[]>();
     for (const c of q.data?.cargas ?? []) {
-      if (c.categoria !== categoria) continue;
+      if (c.categoria !== categoria || c.local !== local) continue;
+      if (aPartirDe && c.dataCarregamento < aPartirDe) continue;
       const k = c.pedidoNumero ? `p|${c.pedidoNumero}` : `c|${c.cliente}|${c.produto}`;
       m.set(k, [...(m.get(k) ?? []), c]);
     }
@@ -109,8 +121,14 @@ export function ProgramacaoAtendimento({
             data: x.semData ? "9999-99-99" : x.dataCarregamento,
             t: x.toneladas,
             situacao: x.situacao,
+            temNf: Boolean(x.nf),
+            nfT: q.data?.porCarga?.[x.id],
           })),
-          q.data?.faturado[c.pedidoNumero] ?? 0,
+          // a nota do WK não diz o local: sem NF digitada, conta na VLN (ou no único local do pedido)
+          // filtrando de hoje em diante, as notas do pedido são de cargas passadas
+          !aPartirDe && localDasNotas(q.data?.cargas ?? [], c.pedidoNumero) === local
+            ? (q.data?.faturado[c.pedidoNumero] ?? 0)
+            : 0,
           hoje,
         );
         return {
@@ -139,11 +157,11 @@ export function ProgramacaoAtendimento({
             .includes(b),
       )
       .sort((a, b) => a.cliente.localeCompare(b.cliente, "pt-BR"));
-  }, [q.data, categoria, busca, hoje, remessas]);
+  }, [q.data, categoria, local, busca, hoje, remessas, aPartirDe]);
 
   // só entram na conta os pedidos ligados (carga avulsa não tem nota para comparar)
   const total = grupos
-    .filter((g) => g.pedido)
+    .filter((g) => g.pedido || g.at.faturado > 0)
     .reduce(
       (s, g) => ({
         programado: s.programado + g.at.programado,
@@ -162,6 +180,16 @@ export function ProgramacaoAtendimento({
   // visão principal: uma linha por cliente e produto, com os pedidos somados
   const linhas = resumoPorCliente(grupos);
   const [aberto, setAberto] = useState("");
+  // cargas marcadas no detalhe do cliente, para cancelar uma ou várias
+  const [marcadas, setMarcadas] = useState<string[]>([]);
+  const [confirmando, setConfirmando] = useState(false);
+  const [cancelando, setCancelando] = useState(false);
+  const [erroCancelar, setErroCancelar] = useState("");
+  const limpaMarcas = () => {
+    setMarcadas([]);
+    setConfirmando(false);
+    setErroCancelar("");
+  };
   const atualiza = () => {
     void q.refetch();
     onSalvo();
@@ -173,7 +201,11 @@ export function ProgramacaoAtendimento({
         <div className="flex flex-wrap gap-2 text-sm">
           {(
             [
-              ["Programado no mês", t1(total.programado), ""],
+              [
+                aPartirDe ? "Programado de hoje em diante" : "Programado no mês",
+                t1(total.programado),
+                "",
+              ],
               ["Faturado do programado", t1(total.atendido), ""],
               ["Atendimento", pct(geral), corPct(geral)],
             ] as const
@@ -262,7 +294,10 @@ export function ProgramacaoAtendimento({
                     ) : null}
                     <tr
                       className="cursor-pointer border-b hover:bg-muted/40"
-                      onClick={() => setAberto(expandida ? "" : l.chave)}
+                      onClick={() => {
+                        limpaMarcas();
+                        setAberto(expandida ? "" : l.chave);
+                      }}
                     >
                       <td className="px-3 py-2">
                         <button type="button" className="flex items-start gap-1.5 text-left">
@@ -308,6 +343,11 @@ export function ProgramacaoAtendimento({
                         >
                           {l.status.texto}
                         </span>
+                        {l.cargas.some((x) => q.data?.devolucoes?.[x.c.id]) ? (
+                          <span className="ml-1 whitespace-nowrap rounded-md border border-[#F2C7C3] bg-[#FBE4E2] px-2 py-0.5 text-xs font-semibold text-[#B3261E]">
+                            Com devolução
+                          </span>
+                        ) : null}
                       </td>
                     </tr>
                     {expandida ? (
@@ -316,10 +356,31 @@ export function ProgramacaoAtendimento({
                           <table className="w-full max-w-4xl text-xs">
                             <thead>
                               <tr className="text-left text-[10px] uppercase text-muted-foreground">
+                                {podeEditar ? (
+                                  <th className="w-6 py-1">
+                                    <input
+                                      type="checkbox"
+                                      aria-label="Marcar todas"
+                                      checked={
+                                        marcadas.length > 0 &&
+                                        marcadas.length === l.cargas.filter(podeCancelar).length
+                                      }
+                                      onChange={(e) => {
+                                        setConfirmando(false);
+                                        setMarcadas(
+                                          e.target.checked
+                                            ? l.cargas.filter(podeCancelar).map((x) => x.c.id)
+                                            : [],
+                                        );
+                                      }}
+                                    />
+                                  </th>
+                                ) : null}
                                 <th className="py-1 pr-3">Pedido</th>
                                 <th className="py-1 pr-3">Entrega</th>
                                 <th className="py-1 pr-3">Carregamento</th>
                                 <th className="py-1 pr-3 text-right">Volume</th>
+                                <th className="py-1 pr-3">NF</th>
                                 <th className="py-1 pr-3">Transportadora</th>
                                 <th className="py-1">Situação</th>
                               </tr>
@@ -332,6 +393,29 @@ export function ProgramacaoAtendimento({
                                   title={c.semData ? "Informar a data" : "Abrir a carga"}
                                   onClick={() => (c.semData ? setFila("data") : onAbrir(c))}
                                 >
+                                  {podeEditar ? (
+                                    <td className="w-6 py-1" onClick={(e) => e.stopPropagation()}>
+                                      <input
+                                        type="checkbox"
+                                        aria-label="Marcar carga"
+                                        disabled={!podeCancelar({ c })}
+                                        title={
+                                          podeCancelar({ c })
+                                            ? "Marcar para cancelar"
+                                            : "Já carregada: não dá para cancelar aqui"
+                                        }
+                                        checked={marcadas.includes(c.id)}
+                                        onChange={(e) => {
+                                          setConfirmando(false);
+                                          setMarcadas((m) =>
+                                            e.target.checked
+                                              ? [...m, c.id]
+                                              : m.filter((id) => id !== c.id),
+                                          );
+                                        }}
+                                      />
+                                    </td>
+                                  ) : null}
                                   <td className="py-1 pr-3 font-mono">{pedido || "—"}</td>
                                   <td className="py-1 pr-3">
                                     {c.dataEntrega ? br(c.dataEntrega) : "—"}
@@ -340,16 +424,29 @@ export function ProgramacaoAtendimento({
                                     {c.semData ? "a definir" : br(c.dataCarregamento)}
                                   </td>
                                   <td className="py-1 pr-3 text-right">{t1(c.toneladas)}</td>
+                                  <td className="whitespace-nowrap py-1 pr-3">
+                                    {c.nf
+                                      ? `${c.nf}${q.data?.porCarga?.[c.id] != null ? ` · ${t1(q.data.porCarga![c.id]!)}` : ""}`
+                                      : "—"}
+                                    {q.data?.devolucoes?.[c.id] ? (
+                                      <span className="ml-1 rounded border border-[#F2C7C3] bg-[#FBE4E2] px-1 font-semibold text-[#B3261E]">
+                                        Devolução {q.data.devolucoes[c.id]}
+                                      </span>
+                                    ) : null}
+                                  </td>
                                   <td className="py-1 pr-3">{c.transportadora || "a definir"}</td>
                                   <td className="py-1">
-                                    {pedido ? SITUACAO[parcela].rotulo : "sem pedido"}
+                                    {pedido || c.nf ? SITUACAO[parcela].rotulo : "sem pedido"}
                                   </td>
                                 </tr>
                               ))}
                             </tbody>
                           </table>
+                          {erroCancelar ? (
+                            <p className="mt-1 text-xs text-[#B3261E]">{erroCancelar}</p>
+                          ) : null}
                           {podeEditar ? (
-                            <div className="mt-2 flex flex-wrap gap-2">
+                            <div className="mt-2 flex flex-wrap items-center gap-2">
                               {alvosDe(l.cargas).map((a) => (
                                 <Button
                                   key={a.pedidoNumero || "avulsa"}
@@ -361,6 +458,59 @@ export function ProgramacaoAtendimento({
                                   {a.pedidoNumero ? `Adicionar · ${a.pedidoNumero}` : "Adicionar"}
                                 </Button>
                               ))}
+                              {marcadas.length && !confirmando ? (
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  className="ml-auto text-[#B3261E]"
+                                  onClick={() => setConfirmando(true)}
+                                >
+                                  <X className="mr-1 h-3.5 w-3.5" />
+                                  Cancelar{" "}
+                                  {marcadas.length === 1
+                                    ? "a data marcada"
+                                    : `as ${marcadas.length} datas marcadas`}
+                                </Button>
+                              ) : null}
+                              {marcadas.length && confirmando ? (
+                                <span className="ml-auto flex flex-wrap items-center gap-2 text-xs">
+                                  <b className="text-[#B3261E]">
+                                    Cancelar {marcadas.length} carga(s)?
+                                  </b>
+                                  <Button
+                                    size="sm"
+                                    variant="destructive"
+                                    disabled={cancelando}
+                                    onClick={() => {
+                                      setCancelando(true);
+                                      setErroCancelar("");
+                                      alterarSituacao({
+                                        data: { ids: marcadas, situacao: "cancelado" },
+                                      })
+                                        .then(() => {
+                                          limpaMarcas();
+                                          atualiza();
+                                        })
+                                        .catch((e) =>
+                                          setErroCancelar(
+                                            e instanceof Error ? e.message : String(e),
+                                          ),
+                                        )
+                                        .finally(() => setCancelando(false));
+                                    }}
+                                  >
+                                    {cancelando ? "Cancelando…" : "Sim, cancelar"}
+                                  </Button>
+                                  <Button
+                                    size="sm"
+                                    variant="ghost"
+                                    disabled={cancelando}
+                                    onClick={() => setConfirmando(false)}
+                                  >
+                                    Não
+                                  </Button>
+                                </span>
+                              ) : null}
                             </div>
                           ) : null}
                         </td>
@@ -374,8 +524,9 @@ export function ProgramacaoAtendimento({
         </div>
       )}
       <p className="text-[11px] text-muted-foreground">
-        Atendimento = peso líquido faturado no mês nas notas do pedido ÷ volume programado no mês,
-        com ou sem data (cada pedido conta no máximo 100%). Clique no cliente para ver as cargas.
+        Atendimento = peso faturado (NF digitada na carga; sem ela, notas do pedido) ÷ volume
+        programado, com ou sem data (cada pedido conta no máximo 100%). Clique no cliente para ver
+        as cargas.
       </p>
 
       {novo ? (
@@ -383,6 +534,7 @@ export function ProgramacaoAtendimento({
           alvo={novo}
           mesInicial={inicio.slice(0, 7)}
           categoria={categoria}
+          local={local}
           transportadoras={transportadoras}
           toneladasDe={toneladasDe}
           onFechar={() => setNovo(null)}
@@ -407,6 +559,9 @@ interface Grupo {
   at: ReturnType<typeof calculaAtendimento>;
 }
 
+/** Só dá para cancelar o que ainda não carregou. */
+const podeCancelar = ({ c }: { c: Carga }) => c.situacao !== "carregado" && !c.nf;
+
 interface Alvo {
   pedidoId?: string;
   pedidoNumero?: string;
@@ -425,6 +580,12 @@ function alvosDe(cargas: { c: Carga; pedido: string }[]): Alvo[] {
       cliente: c.cliente,
     });
   return [...m.values()];
+}
+
+/** Onde contam as notas do pedido que não foram digitadas em nenhuma carga. */
+function localDasNotas(cargas: Carga[], pedido: string): LocalCarga | undefined {
+  const locais = cargas.filter((c) => c.pedidoNumero === pedido).map((c) => c.local);
+  return locais.includes("VLN") ? "VLN" : locais.sort()[0];
 }
 
 /** Alguns cadastros repetem cidade e CNPJ no nome: "GSA - GOIÂNIA/GO - 00.000.000/0000-00". */
@@ -460,7 +621,7 @@ function resumoPorCliente(grupos: Grupo[]) {
   }
   return [...m.entries()]
     .map(([chave, gs]) => {
-      const com = gs.filter((g) => g.pedido);
+      const com = gs.filter((g) => g.pedido || g.at.faturado > 0);
       const programado = gs.reduce((s, g) => s + g.at.programado, 0);
       const previsto = com.reduce((s, g) => s + g.at.programado, 0);
       const atendido = com.reduce((s, g) => s + g.at.atendido, 0);
@@ -488,15 +649,17 @@ function resumoPorCliente(grupos: Grupo[]) {
             ? { ordem: 0, texto: "Atrasado", cls: SITUACAO.atrasada.cls }
             : proxima
               ? { ordem: 1, texto: `Próxima ${br(proxima)}`, cls: SITUACAO.programada.cls }
-              : cargas.some((x) => x.c.semData)
-                ? { ordem: 2, texto: "Falta definir data", cls: SITUACAO.parcial.cls }
-                : previsto > 0
-                  ? { ordem: 1, texto: "Em aberto", cls: SITUACAO.programada.cls }
-                  : {
-                      ordem: 3,
-                      texto: com.length ? "Suspenso" : "Sem pedido",
-                      cls: SITUACAO.fora.cls,
-                    };
+              : cargas.some((x) => x.parcela === "carregada" || x.parcela === "semNota")
+                ? { ordem: 2, texto: "Carregado, sem NF", cls: SITUACAO.carregada.cls }
+                : cargas.some((x) => x.c.semData)
+                  ? { ordem: 2, texto: "Falta definir data", cls: SITUACAO.parcial.cls }
+                  : previsto > 0
+                    ? { ordem: 1, texto: "Em aberto", cls: SITUACAO.programada.cls }
+                    : {
+                        ordem: 3,
+                        texto: com.length ? "Suspenso" : "Sem pedido",
+                        cls: SITUACAO.fora.cls,
+                      };
       return {
         chave,
         cliente: quemRecebe(gs[0]!).nome,
@@ -522,13 +685,14 @@ function resumoPorCliente(grupos: Grupo[]) {
     );
 }
 
-function usePedidosEmAberto() {
+/** Pedidos dos últimos meses, inclusive os já faturados (podem precisar de mais uma carga). */
+function usePedidosParaProgramar() {
   const h = new Date();
   const iso = (d: Date) => d.toISOString().slice(0, 10);
   const inicio = iso(new Date(h.getFullYear(), h.getMonth() - 3, 1));
   const fim = hojeIso();
   return useQuery({
-    queryKey: ["pedidos-abertos-ordem", inicio, fim],
+    queryKey: ["pedidos-programar", inicio, fim],
     staleTime: 5 * 60_000,
     retry: false,
     queryFn: async () => {
@@ -538,7 +702,7 @@ function usePedidosEmAberto() {
         for (const p of r.pedidos) out.set(p.id, p);
       }
       return [...out.values()]
-        .filter((p) => p.aberto && p.situacao !== "Cancelado")
+        .filter((p) => p.situacao !== "Cancelado")
         .sort((a, b) => (b.emissao ?? "").localeCompare(a.emissao ?? ""));
     },
   });
@@ -798,6 +962,7 @@ function ProgramarPedido({
   alvo,
   mesInicial,
   categoria,
+  local,
   transportadoras,
   toneladasDe,
   onFechar,
@@ -806,12 +971,13 @@ function ProgramarPedido({
   alvo: Alvo;
   mesInicial: string;
   categoria: CategoriaCarga;
+  local: LocalCarga;
   transportadoras: Transportadora[];
   toneladasDe: Tonelagem;
   onFechar: () => void;
   onSalvo: () => void;
 }) {
-  const pedidos = usePedidosEmAberto();
+  const pedidos = usePedidosParaProgramar();
   const [busca, setBusca] = useState(alvo.pedidoNumero || alvo.cliente || "");
   const [sel, setSel] = useState<{ p: PedidoLinha; i: PedidoItemLinha } | null>(null);
   const [linhas, setLinhas] = useState<Linha[]>([linhaVazia()]);
@@ -837,10 +1003,12 @@ function ProgramarPedido({
       .filter(
         ({ p, i }) =>
           !i.cancelado &&
-          i.pendente > 0 &&
+          // sem saldo só aparece quando se procura (pedido todo faturado)
+          (i.pendente > 0 || b.length >= 3) &&
           (i.categoria === "Gordura" ? "Gordura" : "Granel") === categoria &&
           (!b || `${p.numero} ${p.cliente} ${i.produto}`.toLowerCase().includes(b)),
       )
+      .sort((x, y) => Number(y.i.pendente > 0) - Number(x.i.pendente > 0))
       .slice(0, 60);
   }, [pedidos.data, busca, categoria]);
 
@@ -868,7 +1036,12 @@ function ProgramarPedido({
     .reduce((s, c) => s + (granel ? c.toneladas : (c.quantidade ?? 0)), 0);
   const saldo = sel ? Math.max(0, Math.round((sel.i.pendente - jaProgramado) * 1000) / 1000) : 0;
   const total = numero(volumeTotal);
-  const volumeOk = !jaQ.isLoading && !jaQ.error && total > 0 && total <= saldo + 0.001;
+  // acima do disponível (inclusive pedido sem saldo) só com confirmação
+  const excede = !!sel && total > saldo + 0.001;
+  const [confirmado, setConfirmado] = useState("");
+  const chaveExcesso = `${sel?.p.id}|${sel?.i.item}|${volumeTotal}`;
+  const volumeOk =
+    !jaQ.isLoading && !jaQ.error && total > 0 && (!excede || confirmado === chaveExcesso);
   const soma = linhas.reduce((s, l) => s + (numero(l.volume) || 0), 0);
   const resta = Math.round(((total || 0) - soma) * 1000) / 1000;
   const cheia = (l: Linha) => numero(l.volume) > 0;
@@ -920,6 +1093,7 @@ function ProgramarPedido({
           produto: resumido(i.produtoCodigo, i.produto),
           produtoCodigo: i.produtoCodigo,
           categoria,
+          local,
           cliente: p.cliente,
           clienteCodigo: p.clienteId,
           municipio: p.municipio,
@@ -987,12 +1161,14 @@ function ProgramarPedido({
                   <span className="min-w-0 flex-1 truncate">
                     <b>{p.cliente}</b> · {resumido(i.produtoCodigo, i.produto)}
                   </span>
-                  <span>
-                    saldo {n3(i.pendente)} {i.unidade.toUpperCase() === "TON" ? "t" : i.unidade}
+                  <span className={i.pendente > 0 ? "" : "text-[#B3261E]"}>
+                    {i.pendente > 0
+                      ? `saldo ${n3(i.pendente)} ${i.unidade.toUpperCase() === "TON" ? "t" : i.unidade}`
+                      : "sem saldo"}
                   </span>
                 </button>
               ))}
-              {pedidos.data && !opcoes.length ? <Vazio>Nenhum pedido em aberto.</Vazio> : null}
+              {pedidos.data && !opcoes.length ? <Vazio>Nenhum pedido encontrado.</Vazio> : null}
             </div>
           </>
         ) : (
@@ -1034,9 +1210,6 @@ function ProgramarPedido({
                 >
                   Usar saldo total
                 </Button>
-                {total > saldo + 0.001 ? (
-                  <span className="text-xs text-[#B3261E]">Acima do disponível.</span>
-                ) : null}
                 <span className="ml-2 text-xs font-semibold">Mês</span>
                 <Input
                   type="month"
@@ -1044,6 +1217,19 @@ function ProgramarPedido({
                   value={mes}
                   onChange={(e) => setMes(e.target.value)}
                 />
+              </div>
+            ) : null}
+
+            {passo === 1 && excede && confirmado !== chaveExcesso && !jaQ.isLoading ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[#F0DDB0] bg-[#FCF3DC] p-2 text-xs text-[#8A5300]">
+                <span className="font-semibold">
+                  {saldo > 0
+                    ? `O volume passa do disponível no pedido (${n3(saldo)} ${unidade}). Deseja continuar?`
+                    : "O pedido não possui mais quantidades disponíveis. Deseja continuar?"}
+                </span>
+                <Button size="sm" onClick={() => setConfirmado(chaveExcesso)}>
+                  Sim, continuar
+                </Button>
               </div>
             ) : null}
 

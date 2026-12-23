@@ -99,6 +99,7 @@ export async function gerarProgramacaoPdf(opts: {
   mes: string; // yyyy-mm
   nomeMes: string; // "dezembro de 2026"
   categoria: "Granel" | "Gordura";
+  local?: string;
   cargas: Carga[];
   remessas: Record<string, RemessaPdf>;
   /** filtros aplicados na tela (texto livre para o cabeçalho) */
@@ -114,6 +115,8 @@ export async function gerarProgramacaoPdf(opts: {
   // só o que está programado no mês (canceladas fora)
   const cargas = opts.cargas
     .filter((c) => c.situacao !== "cancelado" && c.dataCarregamento.startsWith(mes))
+    // "Reprogramado" é controle interno: no PDF sai como programado
+    .map((c): Carga => (c.situacao === "reprogramado" ? { ...c, situacao: "programado" } : c))
     .sort(
       (a, b) =>
         a.dataCarregamento.localeCompare(b.dataCarregamento) ||
@@ -128,7 +131,7 @@ export async function gerarProgramacaoPdf(opts: {
   let y = 0;
 
   /* ------------------------------ cabeçalho ------------------------------ */
-  const titulo = `Programação de carregamento · ${categoria}`;
+  const titulo = `Programação de carregamento · ${opts.local ? `${opts.local} · ` : ""}${categoria}`;
   const mesTitulo = nomeMes.charAt(0).toUpperCase() + nomeMes.slice(1);
   doc.setFillColor(...VERDE);
   doc.rect(0, 0, W, 24, "F");

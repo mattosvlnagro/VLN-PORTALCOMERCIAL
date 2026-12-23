@@ -3,6 +3,7 @@
  * Uma página por carga e recebedor: remetente, recebedor, pedidos/produtos com quantidade,
  * peso e paletes, motorista, caminhão e observações (com a paletização calculada).
  */
+import { formatarCpf } from "@/lib/motorista";
 import type { ItemOrdem, Ordem, Palete } from "./ordens.functions";
 import { LOGO_PROPORCAO, LOGO_VILANOVA } from "./logo-vilanova";
 
@@ -365,10 +366,12 @@ export async function gerarOrdemCarregamentoPdf(
     /* motorista */
     y = barra("Dados Motorista", y);
     y += 3.8;
-    campo("Motorista", [t.motoristaCpf, t.motoristaNome].filter(Boolean).join(" - "), M + 1, y);
-    campo("RG", t.motoristaRg, 92, y);
-    campo("CNH", t.motoristaCnh, 128, y);
-    campo("Fone", t.motoristaFone, 165, y);
+    campo("Motorista", t.motoristaNome, M + 1, y);
+    campo("CPF", t.motoristaCpf ? formatarCpf(t.motoristaCpf) : "", 150, y);
+    y += 4;
+    campo("RG", t.motoristaRg, M + 1, y);
+    campo("CNH", t.motoristaCnh, 72, y);
+    campo("Fone", t.motoristaFone, 150, y);
     y += 2;
 
     /* caminhão */

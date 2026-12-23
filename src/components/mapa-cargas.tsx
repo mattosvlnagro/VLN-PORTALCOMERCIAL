@@ -9,7 +9,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import type { Map as LMap, LayerGroup, CircleMarker } from "leaflet";
 import type { PedidoLinha } from "@/lib/pedidos.server";
 import { kgDoItem, resumido } from "@/lib/produto-resumo";
-import { Check, MapPin, Truck, X } from "lucide-react";
+import { Check, Copy, MapPin, Truck, X } from "lucide-react";
 import type { AlvoChamado, Chamado } from "@/lib/chamados.functions";
 import {
   indiceRegras,
@@ -35,6 +35,7 @@ interface ItemPonto {
   pallet: string; // gordura: "2 pallets + não fecha pallet: 30 BD, faltam 34"
   semRegra: boolean; // gordura sem regra de paletização
   porPallet: number; // gordura: unidades por pallet (0 = sem regra / granel)
+  ton: number; // peso aproximado do pendente, em toneladas (0 = peso desconhecido)
 }
 interface PedidoPonto {
   id: string;
@@ -153,6 +154,7 @@ function montarPontos(
               : resumido(i.produtoCodigo, i.produto),
           unidade: i.unidade,
           pendente: i.pendente,
+          ton: kgDoItem(i.produtoCodigo, i.produto, i.unidade, i.pendente, i.pendente * 1e6) / 1000,
         };
         if (cat === "Granel")
           return {
@@ -229,6 +231,45 @@ function porUnidade(itens: ItemPonto[]) {
   return [...u].map(([k, v]) => `${nf(v, 2)} ${k}`).join(" · ");
 }
 
+/** Resumo para colar em mensagem: cliente, cidade · pallets e uma linha por produto. */
+function textoCopia(pt: Ponto) {
+  const soma = new Map<string, { produto: string; unidade: string; q: number; ton: number }>();
+  for (const i of pt.pedidos.flatMap((p) => p.itens)) {
+    const k = `${i.produto}|${i.unidade}`;
+    const x = soma.get(k) ?? { produto: i.produto, unidade: i.unidade, q: 0, ton: 0 };
+    x.q += i.pendente;
+    x.ton += i.ton;
+    soma.set(k, x);
+  }
+  return [
+    pt.cliente,
+    `${pt.municipio}/${pt.uf} · ${fq(pt.toneladas, pt.categoria)}`,
+    // embaixo de cada produto, o peso aproximado (quando o cadastro tem o peso)
+    ...[...soma.values()].flatMap((x) => [
+      `${x.produto}\t${nf(x.q, 2)} ${x.unidade}`,
+      ...(x.ton > 0 ? [`${nf(x.ton)} Ton`] : []),
+    ]),
+  ].join("\n");
+}
+
+async function copiar(texto: string) {
+  try {
+    await navigator.clipboard.writeText(texto);
+    return true;
+  } catch {
+    // navegador sem permissão de área de transferência
+    const a = document.createElement("textarea");
+    a.value = texto;
+    a.style.position = "fixed";
+    a.style.opacity = "0";
+    document.body.appendChild(a);
+    a.select();
+    const ok = document.execCommand("copy");
+    a.remove();
+    return ok;
+  }
+}
+
 function popupHtml(pt: Ponto, podeMarcar: boolean) {
   const linhas = pt.pedidos
     .map((p) => {
@@ -246,7 +287,7 @@ function popupHtml(pt: Ponto, podeMarcar: boolean) {
     })
     .join("");
   return `<div style="min-width:260px;max-width:360px;font-family:inherit">
-    <div style="display:flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:50%;background:${COR[pt.categoria]}"></span><span style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#64748b">${pt.categoria}</span></div>
+    <div style="display:flex;align-items:center;gap:6px"><span style="width:10px;height:10px;border-radius:50%;background:${COR[pt.categoria]}"></span><span style="font-size:11px;text-transform:uppercase;letter-spacing:.04em;color:#64748b">${pt.categoria}</span>${pt.categoria === "Gordura" ? `<button type="button" data-copiar style="margin-left:8px;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:600;cursor:pointer;border:1px solid #CBD5E1;background:#fff;color:#334155">Copiar</button>` : ""}</div>
     <div style="font-size:14px;font-weight:700;margin-top:2px">${esc(pt.cliente)}</div>
     <div style="color:#64748b">${esc(pt.municipio)}/${esc(pt.uf)} · <b style="color:#0f172a">${fq(pt.toneladas, pt.categoria)}</b> ${pt.chamado ? "com veículo chamado" : "a chamar"}${pt.jaChamado > 0.001 ? ` · <b style="color:#15803D">${fq(pt.jaChamado, pt.categoria)} já chamados</b>` : ""}</div>
     <div style="max-height:260px;overflow:auto">${linhas}</div>
@@ -293,6 +334,7 @@ export function MapaCargas({
   const [verChamados, setVerChamados] = useState(false);
   const [marcando, setMarcando] = useState("");
   const [erroMarcar, setErroMarcar] = useState("");
+  const [copiado, setCopiado] = useState("");
   const [parcial, setParcial] = useState<{ chave: string; t: string } | null>(null);
   const ajustarVista = useRef(true);
   const caixa = useRef<HTMLDivElement>(null);
@@ -521,6 +563,13 @@ export function MapaCargas({
       mk.on("popupopen", (ev) => {
         const el = ev.popup.getElement();
         if (!el) return;
+        const bc = el.querySelector<HTMLButtonElement>("button[data-copiar]");
+        if (bc)
+          bc.onclick = () =>
+            void copiar(textoCopia(pt)).then((ok) => {
+              bc.textContent = ok ? "Copiado ✓" : "Não copiou";
+              setTimeout(() => (bc.textContent = "Copiar"), 1800);
+            });
         el.querySelectorAll<HTMLButtonElement>("button[data-acao]").forEach((bt) => {
           bt.onclick = () => {
             const marcarAgora = bt.dataset["acao"] === "marcar";
@@ -825,6 +874,29 @@ export function MapaCargas({
                               {fq(pt.jaChamado, pt.categoria)} já chamados · faltam{" "}
                               {fq(pt.toneladas, pt.categoria)}
                             </span>
+                          ) : null}
+                          {pt.categoria === "Gordura" ? (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void copiar(textoCopia(pt)).then((ok) => {
+                                  if (!ok) return;
+                                  setCopiado(pt.chave);
+                                  setTimeout(() => setCopiado(""), 1800);
+                                });
+                              }}
+                              onKeyDown={(e) => e.stopPropagation()}
+                              className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-xs hover:bg-muted"
+                              title="Copia cliente, cidade, pallets e produtos"
+                            >
+                              {copiado === pt.chave ? (
+                                <Check className="h-3.5 w-3.5" />
+                              ) : (
+                                <Copy className="h-3.5 w-3.5" />
+                              )}
+                              {copiado === pt.chave ? "Copiado" : "Copiar"}
+                            </button>
                           ) : null}
                           {podeMarcar ? (
                             <div className="ml-auto flex items-center gap-1">

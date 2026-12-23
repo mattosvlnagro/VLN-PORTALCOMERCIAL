@@ -25,6 +25,7 @@ import { cpfValido, formatarCpf, nomeCompleto, soDigitos } from "@/lib/motorista
 import transportadorasWk from "@/lib/transportadoras-wk.json";
 import {
   excluirVeiculoCadencia,
+  redirecionarVeiculoCadencia,
   historicoCadencia,
   importarPlanilhaCadencia,
   linkPublicoCadencia,
@@ -584,6 +585,7 @@ function DetalheVeiculo({
   const livres = useOrdensSemVeiculo(podeOrdens);
   const semVeiculo = livres.data ?? [];
   const [confirmar, setConfirmar] = useState(false);
+  const [destinoRedir, setDestinoRedir] = useState("");
   const [erro, setErro] = useState("");
   const [ocupado, setOcupado] = useState(false);
   const s = infoStatus(v.status, v.movimento);
@@ -612,6 +614,9 @@ function DetalheVeiculo({
             <Truck className="h-5 w-5" />
             <span className="font-mono">{conjuntoPlacas(v)}</span>
             <Selo tom={s.tom}>{s.label}</Selo>
+            {v.redirecionadoPara ? (
+              <Selo tom="aviso">Redirecionado para {v.redirecionadoPara}</Selo>
+            ) : null}
           </DialogTitle>
           <DialogDescription>
             {v.movimento === "CARREGAR" ? "Carregar" : "Descarregar"} ·{" "}
@@ -767,6 +772,50 @@ function DetalheVeiculo({
                   ))}
               </select>
             </>
+          ) : null}
+          {/* podeExcluir = administrador */}
+          {podeExcluir &&
+          v.movimento === "CARREGAR" &&
+          !["FINALIZADO", "CANCELADO"].includes(v.status) ? (
+            destinoRedir ? (
+              <span className="flex flex-wrap items-center gap-2 text-sm">
+                Redirecionar para <b>{destinoRedir}</b> e finalizar aqui?
+                <Button
+                  size="sm"
+                  disabled={ocupado}
+                  onClick={() => {
+                    setErro("");
+                    setOcupado(true);
+                    redirecionarVeiculoCadencia({ data: { id: v.id, para: destinoRedir } })
+                      .then(() => {
+                        onAlterado();
+                        onFechar();
+                      })
+                      .catch((e: unknown) => setErro(e instanceof Error ? e.message : String(e)))
+                      .finally(() => setOcupado(false));
+                  }}
+                >
+                  Sim, redirecionar
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => setDestinoRedir("")}>
+                  Não
+                </Button>
+              </span>
+            ) : (
+              <select
+                className={SELECT}
+                value=""
+                onChange={(e) => setDestinoRedir(e.target.value)}
+                title="O veículo vai carregar em outro local e é finalizado aqui"
+              >
+                <option value="">Redirecionar para…</option>
+                {["ETO", "ETL", "MEJER"].map((l) => (
+                  <option key={l} value={l}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            )
           ) : null}
           {podeExcluir ? (
             confirmar ? (

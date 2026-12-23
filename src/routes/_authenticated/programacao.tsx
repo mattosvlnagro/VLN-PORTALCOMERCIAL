@@ -41,6 +41,8 @@ import {
   type CargaForm,
   type CategoriaCarga,
   type Situacao,
+  LOCAIS,
+  type LocalCarga,
 } from "@/lib/programacao.functions";
 import { listarOrdens, pesosProdutos } from "@/lib/ordens.functions";
 import { listarRemessas, type Remessa } from "@/lib/remessa.functions";
@@ -252,11 +254,15 @@ function Pagina() {
   const inicio = `${mes}-01`;
   const fim = fimDoMes(mes);
   const [cat, setCat] = useState<CategoriaCarga>("Granel");
+  const [local, setLocal] = useState<LocalCarga>("VLN");
   const [aba, setAba] = useState<Aba>("todas");
   const [busca, setBusca] = useState("");
   const [fTransp, setFTransp] = useState("");
   const [fProduto, setFProduto] = useState("");
   const [fDia, setFDia] = useState("");
+  /** só as cargas de hoje até o fim do mês (vale no mês atual) */
+  const [soAFrente, setSoAFrente] = useState(false);
+  const deHoje = soAFrente && mes === hoje.slice(0, 7);
   const [fCliente, setFCliente] = useState("");
   const [clientesAberto, setClientesAberto] = useState(() => {
     try {
@@ -314,12 +320,13 @@ function Pagina() {
     retry: false,
   });
   const tudo = q.data ?? [];
-  const todas = tudo.filter((c) => c.categoria === cat);
+  const todas = tudo.filter((c) => c.categoria === cat && c.local === local);
   const remessas = useRemessas();
 
   const filtradas = useMemo(() => {
     const b = busca.trim().toLowerCase();
     return todas.filter((c) => {
+      if (deHoje && c.dataCarregamento < hoje) return false;
       if (fTransp && c.transportadora !== fTransp) return false;
       if (fProduto && c.produto !== fProduto) return false;
       if (b) {
@@ -339,7 +346,7 @@ function Pagina() {
       }
       return true;
     });
-  }, [todas, busca, fTransp, fProduto, remessas]);
+  }, [todas, busca, fTransp, fProduto, remessas, deHoje, hoje]);
 
   const porAba = (a: Aba, c: Carga) =>
     a === "todas"
@@ -464,7 +471,7 @@ function Pagina() {
     });
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `programacao_${cat.toLowerCase()}_${mes}.csv`;
+    a.download = `programacao_${local}_${cat.toLowerCase()}_${mes}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   }
@@ -485,6 +492,7 @@ function Pagina() {
         mes,
         nomeMes: nomeMes(mes),
         categoria: cat,
+        local,
         cargas: filtradas,
         remessas,
         filtros,
@@ -530,6 +538,32 @@ function Pagina() {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex rounded-lg border bg-card p-0.5">
+              {LOCAIS.map((k) => (
+                <button
+                  key={k}
+                  type="button"
+                  onClick={() => {
+                    setLocal(k);
+                    if (k !== "VLN") setCat("Granel");
+                    setSel(new Set());
+                    setFTransp("");
+                    setFProduto("");
+                    setFDia("");
+                  }}
+                  className={
+                    "rounded-md px-3 py-1.5 text-sm font-semibold transition-colors " +
+                    (local === k
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-secondary-foreground")
+                  }
+                >
+                  {k}
+                </button>
+              ))}
+            </div>
+            <div
+              className={`rounded-lg border bg-card p-0.5 ${local === "VLN" ? "inline-flex" : "hidden"}`}
+            >
               {(["Granel", "Gordura"] as CategoriaCarga[]).map((k) => (
                 <button
                   key={k}
@@ -576,6 +610,7 @@ function Pagina() {
                   setEditando({
                     dataCarregamento: somaDias(hoje, 1),
                     categoria: cat,
+                    local,
                     toneladas: cat === "Granel" ? 40 : 0,
                   })
                 }
@@ -587,7 +622,7 @@ function Pagina() {
         </div>
 
         <ProximosDias
-          cargas={(q7.data ?? []).filter((c) => c.categoria === cat)}
+          cargas={(q7.data ?? []).filter((c) => c.categoria === cat && c.local === local)}
           hoje={hoje}
           dia={fDia}
           onDia={(d) => {
@@ -703,6 +738,21 @@ function Pagina() {
               {l}
             </Button>
           ))}
+          {mes === hoje.slice(0, 7) ? (
+            <Button
+              size="sm"
+              variant={soAFrente ? "default" : "outline"}
+              className="ml-2"
+              aria-pressed={soAFrente}
+              onClick={() => {
+                setSoAFrente((v) => !v);
+                setSel(new Set());
+                setFDia("");
+              }}
+            >
+              De hoje até o fim do mês
+            </Button>
+          ) : null}
         </div>
 
         {visao === "atendimento" ? (
@@ -710,7 +760,9 @@ function Pagina() {
             inicio={inicio}
             fim={fim}
             categoria={cat}
+            local={local}
             busca={busca}
+            aPartirDe={deHoje ? hoje : ""}
             podeEditar={podeEditar}
             transportadoras={TRANSPORTADORAS}
             toneladasDe={toneladasDe}
@@ -1110,6 +1162,7 @@ function cargaParaForm(c: Carga): Partial<CargaForm> {
   return {
     id: c.id,
     categoria: c.categoria,
+    local: c.local,
     dataCarregamento: c.dataCarregamento,
     produto: c.produto,
     produtoCodigo: c.produtoCodigo,
@@ -1708,10 +1761,27 @@ function EditarCarga({
                 onChange={(e) => set("dataCarregamento", e.target.value)}
               />
             </Campo>
+            <Campo label="Local">
+              <select
+                className="h-9 w-full rounded-md border bg-background px-2 text-sm"
+                value={f.local ?? "VLN"}
+                onChange={(e) => {
+                  set("local", e.target.value as LocalCarga);
+                  if (e.target.value !== "VLN") set("categoria", "Granel");
+                }}
+              >
+                {LOCAIS.map((l) => (
+                  <option key={l} value={l}>
+                    {l}
+                  </option>
+                ))}
+              </select>
+            </Campo>
             <Campo label="Tipo *">
               <select
                 className="h-9 w-full rounded-md border bg-background px-2 text-sm"
                 value={f.categoria ?? "Granel"}
+                disabled={(f.local ?? "VLN") !== "VLN"}
                 onChange={(e) => set("categoria", e.target.value as CategoriaCarga)}
               >
                 <option value="Granel">Granel</option>

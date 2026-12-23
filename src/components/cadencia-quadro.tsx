@@ -355,6 +355,11 @@ function CartaoVeiculo({
           {v.transportadora}
         </div>
       ) : null}
+      {v.redirecionadoPara ? (
+        <div className="mt-0.5 rounded bg-[#FDECC8] px-1.5 py-0.5 text-[9px] font-semibold text-[#8A5300]">
+          Redirecionado → {v.redirecionadoPara}
+        </div>
+      ) : null}
       {v.sinalizacao ? (
         <div
           className={
@@ -608,7 +613,14 @@ export function ListaCadencia({
                   {v.placa || "—"}
                 </td>
                 <td className={td}>{v.motorista || "—"}</td>
-                <td className={td}>{v.transportadora || "—"}</td>
+                <td className={td}>
+                  {v.transportadora || "—"}
+                  {v.redirecionadoPara ? (
+                    <span className="block font-semibold text-[#8A5300]">
+                      Redirecionado → {v.redirecionadoPara}
+                    </span>
+                  ) : null}
+                </td>
                 <td className={td + " whitespace-nowrap"}>
                   {(ordens[v.id] ?? []).filter((o) => o.status !== "cancelada").length ? (
                     <span className="flex flex-wrap gap-1">

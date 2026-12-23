@@ -7,8 +7,13 @@ export interface Parcela {
   data: string; // yyyy-mm-dd (carregamento)
   t: number;
   situacao: string;
+  /** a carga tem NF digitada */
+  temNf?: boolean;
+  /** peso da(s) NF(s) da própria carga; ausente quando a nota não foi encontrada */
+  nfT?: number | undefined;
 }
-export type SituacaoParcela = "atendida" | "parcial" | "atrasada" | "programada" | "fora";
+export type SituacaoParcela =
+  "atendida" | "parcial" | "atrasada" | "programada" | "carregada" | "semNota" | "fora";
 
 export interface Atendimento {
   programado: number;
@@ -29,10 +34,19 @@ export function calculaAtendimento(
 ): Atendimento {
   const out: Atendimento["parcelas"] = {};
   for (const p of parcelas) out[p.id] = "fora";
-  let antes = 0;
-  for (const p of parcelas
+  const ativas = parcelas
     .filter((x) => !["cancelado", "suspenso"].includes(x.situacao))
-    .sort((a, b) => a.data.localeCompare(b.data))) {
+    .sort((a, b) => a.data.localeCompare(b.data));
+  let programado = 0;
+  let proprio = 0; // faturado pelas NFs digitadas nas cargas
+  let antes = 0; // volume das cargas sem NF já cobertas pelas notas do pedido
+  for (const p of ativas) {
+    programado += p.t;
+    if (p.temNf) {
+      proprio += p.nfT ?? 0;
+      out[p.id] = p.nfT == null ? "semNota" : p.nfT >= p.t * CHEIO ? "atendida" : "parcial";
+      continue;
+    }
     const coberto = Math.min(p.t, Math.max(0, faturado - antes));
     antes += p.t;
     out[p.id] =
@@ -40,16 +54,19 @@ export function calculaAtendimento(
         ? "atendida"
         : coberto > 0.001
           ? "parcial"
-          : p.data < hoje
-            ? "atrasada"
-            : "programada";
+          : p.situacao === "carregado"
+            ? "carregada"
+            : p.data < hoje
+              ? "atrasada"
+              : "programada";
   }
-  const atendido = Math.min(faturado, antes);
+  const total = faturado + proprio;
+  const atendido = Math.min(total, programado);
   return {
-    programado: antes,
-    faturado,
+    programado,
+    faturado: total,
     atendido,
-    atendimento: antes > 0 ? (atendido / antes) * 100 : null,
+    atendimento: programado > 0 ? (atendido / programado) * 100 : null,
     parcelas: out,
   };
 }

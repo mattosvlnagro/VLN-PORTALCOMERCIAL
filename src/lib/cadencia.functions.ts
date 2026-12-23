@@ -61,6 +61,8 @@ export interface VeiculoCadencia {
   /** sinalização no card: lavagem ou manutenção (sem mudar o status) */
   sinalizacao: "" | "LAVAGEM" | "MANUTENCAO";
   sinalizacaoObs: string;
+  /** saiu daqui para carregar em outro local (ETO, ETL, MEJER) */
+  redirecionadoPara: string;
   atualizadoPor: string;
   atualizadoEm: string;
 }
@@ -125,6 +127,7 @@ const paraVeiculo = (r: Linha): VeiculoCadencia => ({
   sinalizacao:
     r["sinalizacao"] === "LAVAGEM" || r["sinalizacao"] === "MANUTENCAO" ? r["sinalizacao"] : "",
   sinalizacaoObs: String(r["sinalizacao_obs"] ?? ""),
+  redirecionadoPara: String(r["redirecionado_para"] ?? ""),
   atualizadoPor: String(r["atualizado_por_email"] ?? r["criado_por_email"] ?? ""),
   atualizadoEm: String(r["updated_at"] ?? ""),
 });
@@ -516,6 +519,41 @@ export const sinalizarVeiculoCadencia = createServerFn({ method: "POST" })
       erroSb(error);
     }
     if (!r?.length) throw new Error("Veículo não encontrado ou sem permissão para alterar.");
+    return { ok: true };
+  });
+
+/** Manda o veículo carregar em outro local e encerra aqui (só administrador). */
+export const redirecionarVeiculoCadencia = createServerFn({ method: "POST" })
+  .inputValidator((i: { id: string; para: string }) => {
+    const id = String(i?.id ?? "");
+    if (!UUID.test(id)) throw new Error("Veículo inválido.");
+    const para = String(i?.para ?? "");
+    if (!["ETO", "ETL", "MEJER"].includes(para)) throw new Error("Local inválido.");
+    return { id, para };
+  })
+  .handler(async ({ data }) => {
+    const { sbDoUsuario } = await import("./supabase-usuario.server");
+    const { sb, email } = await sbDoUsuario();
+    const { data: eu } = await sb.auth.getUser();
+    const { data: papeis } = await sb
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", eu.user?.id ?? "")
+      .eq("role", "admin");
+    if (!papeis?.length) throw new Error("Só o administrador pode redirecionar.");
+    const { data: r, error } = await sb
+      .from("cadencia_veiculos")
+      .update({
+        status: "FINALIZADO",
+        redirecionado_para: data.para,
+        atualizado_por_email: email || null,
+      })
+      .eq("id", data.id)
+      .not("status", "in", "(FINALIZADO,CANCELADO)")
+      .select("id");
+    if (error) erroSb(error);
+    if (!r?.length) throw new Error("Esse veículo já foi encerrado ou não existe mais.");
+    await finalizarOrdensDoVeiculo(sb, data.id);
     return { ok: true };
   });
 

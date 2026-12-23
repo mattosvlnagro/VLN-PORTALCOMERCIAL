@@ -22,10 +22,16 @@ export const VIAGENS = ["", "em_viagem", "no_cliente", "descarregado"] as const;
 export type StatusViagem = (typeof VIAGENS)[number];
 
 export type CategoriaCarga = "Granel" | "Gordura";
+/** onde a carga sai; VLN é a fábrica e os demais só carregam granel */
+export const LOCAIS = ["VLN", "ETO", "ETL", "MEJER"] as const;
+export type LocalCarga = (typeof LOCAIS)[number];
+const localDe = (v: unknown): LocalCarga =>
+  LOCAIS.includes(v as LocalCarga) ? (v as LocalCarga) : "VLN";
 
 export interface Carga {
   id: string;
   categoria: CategoriaCarga;
+  local: LocalCarga;
   transportadoraConfirmada: boolean;
   dataCarregamento: string;
   /** volume ainda sem data de carregamento (dataCarregamento é só o mês de referência) */
@@ -83,7 +89,7 @@ function erroSb(e: { message?: string } | null): never {
 }
 
 const SELECT =
-  "id, categoria, transportadora_confirmada, data_carregamento, chamar_em, produto, produto_codigo, cliente, cliente_codigo, municipio, uf, " +
+  "id, categoria, local, transportadora_confirmada, data_carregamento, chamar_em, produto, produto_codigo, cliente, cliente_codigo, municipio, uf, " +
   "toneladas, quantidade, unidade, pedido_id, pedido_numero, pedido_item, ordem_id, transportadora, " +
   "transportadora_id, valor_frete, situacao, status_viagem, data_entrega, nf, comentario, reprogramada_de, " +
   "vezes_reprogramada, sem_data, carregado_em, carregado_por_email, criado_por_email, created_at, updated_at, " +
@@ -98,6 +104,7 @@ function paraCarga(r: Linha): Carga {
   return {
     id: s(r["id"]),
     categoria: r["categoria"] === "Gordura" ? "Gordura" : "Granel",
+    local: localDe(r["local"]),
     transportadoraConfirmada: Boolean(r["transportadora_confirmada"]),
     dataCarregamento: s(r["data_carregamento"]),
     semData: Boolean(r["sem_data"]),
@@ -205,18 +212,64 @@ export const atendimentoProgramacao = createServerFn({ method: "POST" })
     const cargas = (rows as unknown as Linha[]).map(paraCarga);
 
     const numeros = new Set(cargas.map((c) => c.pedidoNumero).filter(Boolean));
-    /** toneladas faturadas no período, por número de pedido */
+    /** peso das NFs digitadas em cada carga (ausente = nota não encontrada) */
+    const porCarga: Record<string, number> = {};
+    /** devoluções de venda das NFs digitadas em cada carga */
+    const devolucoes: Record<string, string> = {};
+    /** toneladas faturadas no período e não ligadas a uma carga, por número de pedido */
     const faturado: Record<string, number> = {};
     let erroNotas = "";
     const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
-    if (numeros.size && p.inicio <= hoje) {
+    if ((numeros.size || cargas.some((c) => c.nf)) && p.inicio <= hoje) {
       try {
         const { garanteAcessoWk } = await import("./wk-acesso.server");
         await garanteAcessoWk(["wk_programacao", "wk_notas"]);
         const { notasDoPeriodo } = await import("./notas-cache.server");
-        const r = await notasDoPeriodo(p.inicio, p.fim < hoje ? p.fim : hoje);
+        // um mês de folga dos dois lados: a nota digitada pode ter saído na virada do mês
+        const folga = (d: string, dias: number) =>
+          new Date(Date.parse(d) + dias * 86_400_000).toISOString().slice(0, 10);
+        const menor = (a: string, b: string) => (a < b ? a : b);
+        const [r, antes, depois] = await Promise.all([
+          notasDoPeriodo(p.inicio, menor(p.fim, hoje)),
+          notasDoPeriodo(folga(p.inicio, -31), folga(p.inicio, -1)),
+          folga(p.fim, 1) <= hoje
+            ? notasDoPeriodo(folga(p.fim, 1), menor(folga(p.fim, 31), hoje))
+            : Promise.resolve(null),
+        ]);
+        const valida = (n: (typeof r.notas)[number]) => !n.cancelada && n.tipo !== "Entrada";
+        const porNumero = new Map<number, number>();
+        for (const n of [...antes.notas, ...r.notas, ...(depois?.notas ?? [])])
+          if (valida(n) && n.nf) porNumero.set(Number(n.nf), n.pesoLiquido / 1000);
+        // devoluções (próprias ou emitidas pelo cliente) pela NF de venda de origem
+        const devolvidas = new Map<number, string[]>();
+        for (const n of [...antes.notas, ...r.notas, ...(depois?.notas ?? [])]) {
+          if (n.cancelada || n.grupo !== "devolucoes" || n.tipoDevolucao !== "Devolução de venda")
+            continue;
+          const t = (n.pesoLiquido / 1000).toLocaleString("pt-BR", { maximumFractionDigits: 2 });
+          const texto = `${n.nf ? `NF ${n.nf}` : "sem número"}${n.pesoLiquido > 0 ? ` · ${t} t` : ""}`;
+          for (const o of n.nfOrigem.split(",").map((x) => Number(x.trim()))) {
+            if (!(o > 0)) continue;
+            const l = devolvidas.get(o) ?? [];
+            if (!l.includes(texto)) l.push(texto);
+            devolvidas.set(o, l);
+          }
+        }
+        for (const c of cargas) {
+          const l = (c.nf.match(/\d+/g) ?? []).flatMap((x) => devolvidas.get(Number(x)) ?? []);
+          if (l.length) devolucoes[c.id] = l.join(", ");
+        }
+        const usadas = new Set<number>();
+        for (const c of cargas) {
+          for (const num of (c.nf.match(/\d+/g) ?? []).map(Number)) {
+            const t = porNumero.get(num);
+            if (t == null || usadas.has(num)) continue;
+            usadas.add(num);
+            porCarga[c.id] = (porCarga[c.id] ?? 0) + t;
+          }
+        }
         for (const n of r.notas) {
-          if (n.cancelada || n.tipo === "Entrada") continue;
+          // nota já contada na carga em que foi digitada não conta de novo no pedido
+          if (!valida(n) || usadas.has(Number(n.nf))) continue;
           const peds = n.pedidos
             .split(",")
             .map((x) => x.trim())
@@ -229,7 +282,7 @@ export const atendimentoProgramacao = createServerFn({ method: "POST" })
         erroNotas = e instanceof Error ? e.message : String(e);
       }
     }
-    return { cargas, faturado, erroNotas };
+    return { cargas, faturado, porCarga, devolucoes, erroNotas };
   });
 
 /**
@@ -388,6 +441,7 @@ export const eventosCarga = createServerFn({ method: "POST" })
 export interface CargaForm {
   id?: string;
   categoria?: CategoriaCarga;
+  local?: LocalCarga;
   transportadoraConfirmada?: boolean;
   dataCarregamento: string;
   chamarEm?: string | null;
@@ -479,6 +533,7 @@ function validar(i: CargaForm) {
     dataNf: txt(i?.nf, 60) ? data(i?.dataNf) : null,
     linha: {
       categoria: i?.categoria === "Gordura" ? "Gordura" : "Granel",
+      local: localDe(i?.local),
       transportadora_confirmada: Boolean(i?.transportadoraConfirmada),
       data_carregamento: dataCarregamento,
       chamar_em: data(i?.chamarEm),
